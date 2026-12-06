@@ -309,7 +309,7 @@
       <template #table>
         <DataTable
           :columns="columns"
-          :data="users"
+          :data="sortedUsers"
           :loading="loading"
           row-key="id"
           selectable
@@ -575,7 +575,7 @@
                     </svg>
                   </button>
                   <div class="mt-1 border-t border-gray-100 px-3 py-1 text-[10px] normal-case tracking-normal text-gray-400 dark:border-dark-700 dark:text-dark-500">
-                    {{ t('admin.users.sortAllMatchingUsers') }}
+                    {{ t('admin.users.sortCurrentPageOnly') }}
                   </div>
                 </div>
               </div>
@@ -1047,8 +1047,14 @@ const isColumnVisible = (key: string) => !hiddenColumns.has(key)
 // usage 主列或任意 usage_<platform> 子列可见时都需要批量拉取用量数据
 // 列 key → 平台名（'usage' 主列汇总所有平台时为 null）
 // 显式数组取代 Object.keys()：保证迭代顺序（决定列头排序按钮渲染顺序）
-// 不会因 JS 引擎差异或对象属性顺序调整而静默变化。
 const USAGE_COLUMN_KEYS: readonly string[] = ['usage', 'usage_anthropic', 'usage_openai', 'usage_gemini', 'usage_antigravity']
+const USAGE_COLUMN_PLATFORMS: Record<string, string | null> = {
+  usage: null,
+  usage_anthropic: 'anthropic',
+  usage_openai: 'openai',
+  usage_gemini: 'gemini',
+  usage_antigravity: 'antigravity'
+}
 const PLATFORM_USAGE_COLUMNS = USAGE_COLUMN_KEYS.filter((k) => k !== 'usage')
 const hasVisibleUsageColumn = computed(
   () => !hiddenColumns.has('usage') || PLATFORM_USAGE_COLUMNS.some((k) => !hiddenColumns.has(k))
@@ -1251,7 +1257,7 @@ const platformQuotaStats = ref<Record<number, PlatformQuotaItem[]>>({})
 const getPlatformUsage = (userId: number, platform: string) =>
   usageStats.value[userId]?.by_platform?.find((p) => p.platform === platform)
 
-// Usage ordering is applied by the server before pagination.
+// 用量排序在当前页的统计数据加载后生效，独立于服务端排序。
 type UsageMetric = 'today' | 'total'
 type UsageSortState = { key: string; metric: UsageMetric; order: 'asc' | 'desc' } | null
 const USAGE_SORT_STORAGE_KEY = 'admin-users-usage-sort'
@@ -1306,14 +1312,36 @@ const toggleUsageSort = (key: string, metric: UsageMetric) => {
   }
   persistUsageSort()
   openUsageSortMenu.value = null
-  pagination.page = 1
-  void loadUsers()
 }
 
 // 点击图标本身不触发排序，仅开关菜单；首次排序由用户在菜单内选择 metric 触发（默认 desc，详见 toggleUsageSort）。
 const toggleUsageSortMenu = (key: string) => {
   openUsageSortMenu.value = openUsageSortMenu.value === key ? null : key
 }
+
+const getUsageValue = (userId: number, key: string, metric: UsageMetric): number => {
+  const stats = usageStats.value[userId]
+  if (!stats) return 0
+  const platform = USAGE_COLUMN_PLATFORMS[key]
+  if (platform === null) {
+    return metric === 'today' ? stats.today_actual_cost ?? 0 : stats.total_actual_cost ?? 0
+  }
+  const p = stats.by_platform?.find((x) => x.platform === platform)
+  if (!p) return 0
+  return metric === 'today' ? p.today_actual_cost ?? 0 : p.total_actual_cost ?? 0
+}
+
+const sortedUsers = computed(() => {
+  const sort = usageSort.value
+  if (!sort) return users.value
+  return [...users.value]
+    .map((row, index) => ({ row, index, cost: getUsageValue(row.id, sort.key, sort.metric) }))
+    .sort((a, b) => {
+      if (a.cost === b.cost) return a.index - b.index
+      return sort.order === 'asc' ? a.cost - b.cost : b.cost - a.cost
+    })
+    .map(({ row }) => row)
+})
 
 const {
   selectedIds,
@@ -1322,7 +1350,7 @@ const {
   clear: clearSelection,
   removeMany: removeSelectedIds
 } = useTableSelection<AdminUser>({
-  rows: users,
+  rows: sortedUsers,
   getId: (user) => user.id
 })
 
@@ -1604,8 +1632,8 @@ const buildUserListFilters = (): AdminUsersListFilters => {
     attributes: Object.keys(attrFilters).length > 0 ? attrFilters : undefined,
     // Hidden subscriptions still support the active-subscription warning in the quota modal.
     include_subscriptions: true,
-    sort_by: usageSort.value ? `${usageSort.value.key}_${usageSort.value.metric}` : sortState.sort_by,
-    sort_order: usageSort.value?.order ?? sortState.sort_order
+    sort_by: sortState.sort_by,
+    sort_order: sortState.sort_order
   }
 }
 

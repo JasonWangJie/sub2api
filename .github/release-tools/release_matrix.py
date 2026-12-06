@@ -66,13 +66,10 @@ def plan(args):
             raise ValueError('checkout does not match the selected release tag')
         committed = VERSION_FILE.read_text().strip()
         if committed != version:
-            # Source builds of the tag (go build, archives, Docker builds without .git)
-            # embed this file, so the tagged commit itself must carry the new version.
-            message = (f'{VERSION_FILE} at {tag} is {committed!r}, expected {version!r}; '
-                       'commit the VERSION bump first, then tag that commit')
+            message = f'{VERSION_FILE} at {tag} is {committed!r}, expected {version!r}'
             if not args.allow_version_mismatch:
-                raise ValueError(message)
-            print(f'::warning::{message}')
+                raise ValueError(f'{message}; commit the VERSION bump first, then tag that commit')
+            print(f'::warning::{message}; building release artifacts with {version!r}')
     if not VERSION_RE.fullmatch(version):
         raise ValueError('invalid VERSION')
     VERSION_FILE.write_text(version + '\n')

@@ -27,10 +27,12 @@ import (
 type durableAsyncSubmitCompatibilityRepo struct {
 	service.AsyncImageTaskRepository
 	created int
+	params  service.CreateAsyncImageTaskParams
 }
 
 func (r *durableAsyncSubmitCompatibilityRepo) CreateAsyncImageTask(_ context.Context, p service.CreateAsyncImageTaskParams) (*service.AsyncImageTask, bool, error) {
 	r.created++
+	r.params = p
 	return &service.AsyncImageTask{TaskID: p.TaskID, Platform: p.Platform}, false, nil
 }
 
@@ -132,6 +134,49 @@ func TestDurableAsyncSubmitKeepsSupportedRasterOutputs(t *testing.T) {
 			router.ServeHTTP(recorder, req)
 			require.Equal(t, http.StatusAccepted, recorder.Code, recorder.Body.String())
 			require.Equal(t, 1, repo.created)
+		})
+	}
+}
+
+func TestDurableAsyncSubmitPreservesImageReferenceRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		endpoint string
+	}{
+		{
+			name:     "legacy references",
+			body:     `{"model":"gpt-image-2","prompt":"edit","images":[{"image_url":"https://example.com/input.png"}]}`,
+			endpoint: EndpointImagesEdits,
+		},
+		{
+			name:     "native GPT Image 2.6 references",
+			body:     `{"model":"gpt-image-2.6","prompt":"edit","images":[{"image_url":"https://example.com/input.png"}]}`,
+			endpoint: EndpointImagesGenerations,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, repo := newDurableAsyncSubmitCompatibilityRouter(t, 1<<20, 0)
+			req := httptest.NewRequest(http.MethodPost, "/v1/images/generations_async", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, req)
+			require.Equal(t, http.StatusAccepted, recorder.Code, recorder.Body.String())
+			require.Equal(t, service.AsyncImageRequestTypeImageToImage, repo.params.RequestType)
+
+			worker := &DurableAsyncImageHandler{encryptor: passthroughEncryptor{}}
+			payload, err := worker.decryptAsyncImagePayload(repo.params.RequestPayload)
+			require.NoError(t, err)
+			task := &service.AsyncImageTask{Platform: repo.params.Platform, RequestType: repo.params.RequestType}
+			body, endpoint, _, err := worker.buildAsyncImageUpstreamRequest(context.Background(), task, payload, service.AsyncImageRuntimeConfig{}, nil)
+			require.NoError(t, err)
+			require.Equal(t, tc.endpoint, endpoint)
+			require.JSONEq(t, tc.body, string(body))
+
+			payload.OpenAIEndpoint = ""
+			_, endpoint, _, err = worker.buildAsyncImageUpstreamRequest(context.Background(), task, payload, service.AsyncImageRuntimeConfig{}, nil)
+			require.NoError(t, err)
+			require.Equal(t, EndpointImagesEdits, endpoint)
 		})
 	}
 }

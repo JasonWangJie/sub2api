@@ -641,9 +641,13 @@ func (h *DurableAsyncImageHandler) buildAsyncImageUpstreamRequest(
 	storage service.DurableImageStorage,
 ) ([]byte, string, string, error) {
 	if task.Platform == service.PlatformOpenAI {
-		path := EndpointImagesGenerations
-		if task.RequestType == service.AsyncImageRequestTypeImageToImage {
-			path = EndpointImagesEdits
+		path := payload.OpenAIEndpoint
+		if path != EndpointImagesGenerations && path != EndpointImagesEdits {
+			// Older tasks stored only the request type.
+			path = EndpointImagesGenerations
+			if task.RequestType == service.AsyncImageRequestTypeImageToImage {
+				path = EndpointImagesEdits
+			}
 		}
 		contentType := payload.ContentType
 		if strings.TrimSpace(contentType) == "" {

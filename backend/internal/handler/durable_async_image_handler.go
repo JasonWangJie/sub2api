@@ -29,10 +29,11 @@ const (
 )
 
 type durableAsyncImagePayload struct {
-	SourcePath  string                               `json:"source_path"`
-	ContentType string                               `json:"content_type"`
-	Body        []byte                               `json:"body,omitempty"`
-	Normalized  *service.AsyncImageNormalizedRequest `json:"normalized,omitempty"`
+	SourcePath     string                               `json:"source_path"`
+	ContentType    string                               `json:"content_type"`
+	Body           []byte                               `json:"body,omitempty"`
+	Normalized     *service.AsyncImageNormalizedRequest `json:"normalized,omitempty"`
+	OpenAIEndpoint string                               `json:"openai_endpoint,omitempty"`
 }
 
 // DurableAsyncImageHandler implements the new BB/SC compatibility surface.
@@ -203,6 +204,7 @@ func (h *DurableAsyncImageHandler) submit(c *gin.Context, protocol, expectedPlat
 		}
 		if err == nil {
 			payload.Body = append([]byte(nil), body...)
+			payload.OpenAIEndpoint = parsed.Endpoint
 			model, prompt, imageCount = parsed.Model, parsed.Prompt, parsed.N
 			requestedSize = service.OpenAIImagesBillingInputSize(parsed)
 			if requestedSize == "" {
@@ -211,7 +213,7 @@ func (h *DurableAsyncImageHandler) submit(c *gin.Context, protocol, expectedPlat
 			aspectRatio = parsed.AspectRatio
 			moderationBody = parsed.ModerationBody()
 			kind = service.AsyncImageRequestTypeTextToImage
-			if parsed.IsEdits() {
+			if parsed.HasImageInputs() {
 				kind = service.AsyncImageRequestTypeImageToImage
 			}
 		}

@@ -263,17 +263,6 @@ func (s *OpenAIGatewayService) ParseOpenAIImagesRequest(c *gin.Context, body []b
 		}
 	}
 
-	// Unified OpenAI images entry: generations path auto-routes to edits when
-	// image_urls (or multipart image uploads) actually contain reference inputs.
-	// Missing / null / [] / all-empty image_urls stay text-to-image.
-	promoteOpenAIImagesEditsFromInputs(req)
-	if req.IsEdits() && len(req.Uploads) == 0 && len(req.InputImageURLs) == 0 {
-		if req.Multipart {
-			return nil, fmt.Errorf("image_urls or image file is required")
-		}
-		return nil, fmt.Errorf("image_urls is required")
-	}
-
 	applyOpenAIImagesDefaults(req)
 	// Composite middleware preserves multipart bodies, including their public
 	// alias. Validate and forward the resolved model without altering uploads.
@@ -281,6 +270,16 @@ func (s *OpenAIGatewayService) ParseOpenAIImagesRequest(c *gin.Context, body []b
 		if model, ok := ResolvedUpstreamModelFromContext(c.Request.Context()); ok {
 			req.Model = model
 		}
+	}
+	if !req.Multipart && isGPTImage26Model(req.Model) && len(req.InputImageURLs) == 0 && gjson.GetBytes(body, "images").IsArray() {
+		return nil, fmt.Errorf("images[].image_url is required")
+	}
+	promoteOpenAIImagesEditsFromInputs(req)
+	if req.IsEdits() && len(req.Uploads) == 0 && len(req.InputImageURLs) == 0 {
+		if req.Multipart {
+			return nil, fmt.Errorf("image_urls or image file is required")
+		}
+		return nil, fmt.Errorf("image_urls is required")
 	}
 	if err := validateCompatibleImagesModel(req.Model); err != nil {
 		return nil, err
@@ -295,13 +294,13 @@ func (s *OpenAIGatewayService) ParseOpenAIImagesRequest(c *gin.Context, body []b
 	return req, nil
 }
 
-// promoteOpenAIImagesEditsFromInputs upgrades a generations request to edits when
-// the client supplied usable reference images (URL or multipart upload).
+// GPT Image 2.6 accepts native references on generations. Legacy URL inputs
+// and references for earlier models use edits.
 func promoteOpenAIImagesEditsFromInputs(req *OpenAIImagesRequest) {
 	if req == nil || req.IsEdits() {
 		return
 	}
-	if req.NeedsInputRewrite || (len(req.Uploads) > 0 && !isGPTImage26Model(req.Model)) {
+	if req.NeedsInputRewrite || (!isGPTImage26Model(req.Model) && (len(req.InputImageURLs) > 0 || len(req.Uploads) > 0)) {
 		req.Endpoint = openAIImagesEditsEndpoint
 	}
 }
@@ -382,12 +381,9 @@ func parseOpenAIImagesJSONRequest(body []byte, req *OpenAIImagesRequest) error {
 	if err := parseOpenAIImagesEditReferenceURLs(body, req, !req.IsEdits()); err != nil {
 		return err
 	}
-	hasExplicitImagesField := false
-	if images := gjson.GetBytes(body, "images"); images.Exists() && images.Type != gjson.Null {
-		hasExplicitImagesField = true
-	}
-	if singleImage := gjson.GetBytes(body, "image"); singleImage.Exists() && singleImage.Type != gjson.Null {
-		hasExplicitImagesField = true
+	singleImage := gjson.GetBytes(body, "image")
+	hasSingleImageField := singleImage.Exists() && singleImage.Type != gjson.Null
+	if hasSingleImageField {
 		switch {
 		case singleImage.IsArray():
 			for _, item := range singleImage.Array() {
@@ -434,7 +430,7 @@ func parseOpenAIImagesJSONRequest(body []byte, req *OpenAIImagesRequest) error {
 			return fmt.Errorf("markup.image_url is required")
 		}
 	}
-	if (req.IsEdits() || hasExplicitImagesField || req.MaskImageURL != "" || req.MarkupImageURL != "") && len(req.InputImageURLs) == 0 {
+	if (req.IsEdits() || hasSingleImageField || req.MaskImageURL != "" || req.MarkupImageURL != "") && len(req.InputImageURLs) == 0 {
 		return fmt.Errorf("images[].image_url is required")
 	}
 	req.HasNativeOptions = hasOpenAINativeImageOptions(func(path string) bool {
@@ -513,6 +509,9 @@ func parseOpenAIImagesEditReferenceURLs(body []byte, req *OpenAIImagesRequest, a
 			if imageURL != "" {
 				if err := appendURL(imageURL); err != nil {
 					return err
+				}
+				if item.Type == gjson.String {
+					req.NeedsInputRewrite = true
 				}
 			}
 		}

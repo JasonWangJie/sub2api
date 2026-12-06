@@ -480,6 +480,32 @@ func TestParseOpenAIImagesRequest_GenerationsOARoutesByImageURLs(t *testing.T) {
 		require.True(t, parsed.NeedsInputRewrite)
 	})
 
+	for _, tc := range []struct {
+		name        string
+		images      string
+		wantEdits   bool
+		wantRewrite bool
+	}{
+		{name: "legacy image objects", images: `[{"image_url":"https://example.com/source.png"}]`, wantEdits: true},
+		{name: "legacy image strings", images: `["https://example.com/source.png"]`, wantEdits: true, wantRewrite: true},
+		{name: "empty legacy images", images: `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"gpt-image-2","prompt":"draw a cat","images":` + tc.images + `}`)
+			c, _ := newOpenAIImagesTestContext(t, body)
+			c.Request.URL.Path = "/v1/images/generations_oa"
+			parsed, err := svc.ParseOpenAIImagesRequest(c, body)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantEdits, parsed.IsEdits())
+			require.Equal(t, tc.wantRewrite, parsed.NeedsInputRewrite)
+			if tc.wantRewrite {
+				forwarded, _, err := rewriteOpenAIImagesEditInputs(body, "application/json", parsed)
+				require.NoError(t, err)
+				require.Equal(t, "https://example.com/source.png", gjson.GetBytes(forwarded, "images.0.image_url").String())
+			}
+		})
+	}
+
 	t.Run("edits_oa_still_requires_image_urls", func(t *testing.T) {
 		body := []byte(`{"model":"gpt-image-2","prompt":"replace the background","image_urls":[]}`)
 		req := httptest.NewRequest(http.MethodPost, "/v1/images/edits_oa", bytes.NewReader(body))

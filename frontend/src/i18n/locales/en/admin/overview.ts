@@ -671,7 +671,7 @@ export default {
       today: 'Today',
       total: 'Last 30d',
       sortBy: 'Sort By',
-      sortAllMatchingUsers: 'Sorts all matching users',
+      sortCurrentPageOnly: 'Sorts current page only',
       noSubscription: 'No subscription',
       publicGroupCount: '+{count} public',
       exclusiveLabel: 'exclusive',
