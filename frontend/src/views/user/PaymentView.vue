@@ -562,10 +562,11 @@ const checkout = ref<CheckoutInfoResponse>({
 
 const renderedHelpText = computed(() => {
   const content = document.createElement('div')
-  content.appendChild(DOMPurify.sanitize(
+  const sanitized = DOMPurify.sanitize(
     marked.parse(checkout.value.help_text || '', { async: false, gfm: true, breaks: false }),
     { RETURN_DOM_FRAGMENT: true },
-  ))
+  )
+  if (sanitized) content.appendChild(sanitized)
   content.querySelectorAll('a[href]').forEach((link) => {
     link.setAttribute('target', '_blank')
     link.setAttribute('rel', 'noopener noreferrer')

@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -149,7 +150,7 @@ func TestApplyHeaderOverrides(t *testing.T) {
 	h["anthropic-beta"] = []string{"claude-code-20250219,oauth-2025-04-20"} // 非 canonical 原样 key
 	h.Set("Content-Type", "application/json")
 
-	acc.ApplyHeaderOverrides(h)
+	acc.ApplyHeaderOverrides(context.Background(), h)
 
 	// user-agent 覆盖且只有一个值（已知头恢复 wire casing）
 	require.Equal(t, []string{"override-agent/2.0"}, h["User-Agent"])
@@ -185,7 +186,7 @@ func TestApplyHeaderOverridesNoOpPaths(t *testing.T) {
 		credKeyHeaderOverrides:       map[string]any{"user-agent": "hacked"},
 	})
 	h := baseline()
-	oauth.ApplyHeaderOverrides(h)
+	oauth.ApplyHeaderOverrides(context.Background(), h)
 	require.Equal(t, "orig", h.Get("User-Agent"))
 
 	// 未启用开关
@@ -193,7 +194,7 @@ func TestApplyHeaderOverridesNoOpPaths(t *testing.T) {
 		credKeyHeaderOverrides: map[string]any{"user-agent": "hacked"},
 	})
 	h = baseline()
-	off.ApplyHeaderOverrides(h)
+	off.ApplyHeaderOverrides(context.Background(), h)
 	require.Equal(t, "orig", h.Get("User-Agent"))
 
 	// 所有合法 header 名都可覆写，包括认证、连接和会话相关头。
@@ -208,14 +209,14 @@ func TestApplyHeaderOverridesNoOpPaths(t *testing.T) {
 	})
 	h = http.Header{}
 	h.Set("Authorization", "Bearer real-key")
-	unrestricted.ApplyHeaderOverrides(h)
+	unrestricted.ApplyHeaderOverrides(context.Background(), h)
 	require.Equal(t, "Bearer evil", getHeaderRaw(h, "Authorization"))
 	require.Equal(t, []string{"evil"}, h["x-api-key"])
 	require.Equal(t, []string{"evil.example.com"}, h["host"])
 	require.Equal(t, "0", getHeaderRaw(h, "Content-Length"))
 
 	// nil header 不 panic
-	unrestricted.ApplyHeaderOverrides(nil)
+	unrestricted.ApplyHeaderOverrides(context.Background(), nil)
 }
 
 func TestNormalizeHeaderOverrideCredentials(t *testing.T) {
