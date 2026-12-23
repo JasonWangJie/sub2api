@@ -10,13 +10,28 @@
         <div><dt>{{ t('apiKeyAnalytics.keyName') }}</dt><dd>{{ report.search }}</dd></div>
         <div><dt>{{ t('apiKeyAnalytics.groupFilter') }}</dt><dd>{{ report.group }}</dd></div>
         <div><dt>{{ t('apiKeyAnalytics.statusFilter') }}</dt><dd>{{ report.status }}</dd></div>
+        <div>
+          <dt>{{ t('apiKeyAnalytics.viewMode') }}</dt>
+          <dd>
+            {{ report.view === 'prefix'
+              ? t('apiKeyAnalytics.reportPrefixView', { count: report.prefixLength })
+              : t('apiKeyAnalytics.detailView') }}
+          </dd>
+        </div>
+        <div><dt>{{ t('apiKeyAnalytics.shareMetric') }}</dt><dd>{{ t('apiKeyAnalytics.' + usageShareMetricLabels[report.share.metric]) }}</dd></div>
       </dl>
       <p class="report-coverage">{{ report.coverage }}</p>
 
-      <section v-if="page.table && (page.table.length || report.empty !== report.coverage)">
+      <section v-if="page.table && (page.table.rows.length || report.empty !== report.coverage)">
         <h2>{{ t('apiKeyAnalytics.records') }}</h2>
-        <KeyUsageTable v-if="page.table.length" :rows="page.table" />
-        <p v-else>{{ report.empty }}</p>
+        <div :class="{ 'report-records': page.showShare }">
+          <div>
+            <p v-if="!page.table.rows.length">{{ report.empty }}</p>
+            <PrefixUsageTable v-else-if="page.table.view === 'prefix'" :groups="page.table.rows" :share="report.share" />
+            <KeyUsageTable v-else :rows="page.table.rows" :share="report.share" />
+          </div>
+          <KeyUsageShareChart v-if="page.showShare" :share="report.share" report />
+        </div>
       </section>
 
       <section v-if="page.chart?.length" class="report-chart">
@@ -43,7 +58,10 @@
 import { useI18n } from 'vue-i18n'
 import KeyUsageChart from './KeyUsageChart.vue'
 import KeyUsageLeaderboard from './KeyUsageLeaderboard.vue'
+import KeyUsageShareChart from './KeyUsageShareChart.vue'
 import KeyUsageTable from './KeyUsageTable.vue'
+import PrefixUsageTable from './PrefixUsageTable.vue'
+import { usageShareMetricLabels } from './analytics'
 import type { AnalyticsReport, AnalyticsReportPage } from './reportPages'
 
 defineProps<{ report: AnalyticsReport; page: AnalyticsReportPage; index: number }>()
@@ -69,5 +87,6 @@ const { t } = useI18n()
 .report-coverage { background: #eaf4fb; padding: 8px 10px; color: #36516f; }
 .report-sheet section { margin-top: 13px; }
 .report-sheet h2 { margin: 0 0 6px; font-size: 17px; font-weight: 700; }
+.report-records { display: grid; grid-template-columns: minmax(0, 1fr) 245px; align-items: start; gap: 12px; }
 .report-chart h2 { padding-bottom: 4px; }
 </style>

@@ -16,6 +16,7 @@ export interface KeyAnalyticsRow {
   group_name: string
   actual_cost: number
   total_tokens: string
+  request_count: number
 }
 
 export interface KeyAnalyticsResponse {

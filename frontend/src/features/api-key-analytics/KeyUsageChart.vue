@@ -9,7 +9,7 @@
       class="chart-viewport"
       :class="{ 'chart-viewport--scroll': scrollable }"
       :tabindex="scrollable ? 0 : undefined"
-      :aria-label="scrollable ? t('apiKeyAnalytics.chartScroll', { count: items.length }) : undefined"
+      :aria-label="scrollable ? scrollLabel : undefined"
       @scroll.passive="scrollChart"
     >
       <div class="chart-track" :style="{ width: trackWidth }">
@@ -25,14 +25,14 @@
       </div>
     </div>
     <div v-if="scrollable" class="chart-navigation">
-      <span>{{ t('apiKeyAnalytics.chartScroll', { count: items.length }) }}</span>
+      <span>{{ scrollLabel }}</span>
       <input
         type="range"
         min="0"
         :max="lastOffset"
         :value="offset"
-        :aria-label="t('apiKeyAnalytics.chartScroll', { count: items.length })"
-        :aria-valuetext="t('apiKeyAnalytics.chartPosition', { start: offset + 1, end: offset + visibleCount })"
+        :aria-label="scrollLabel"
+        :aria-valuetext="t(prefix ? 'apiKeyAnalytics.chartPrefixPosition' : 'apiKeyAnalytics.chartPosition', { start: offset + 1, end: offset + visibleCount })"
         @input="moveChart"
       />
     </div>
@@ -58,9 +58,11 @@ const props = defineProps<{
   items: NameUsage[]
   dark?: boolean
   report?: boolean
+  prefix?: boolean
 }>()
 
 const { t, locale } = useI18n()
+const scrollLabel = computed(() => t(props.prefix ? 'apiKeyAnalytics.chartPrefixScroll' : 'apiKeyAnalytics.chartScroll', { count: props.items.length }))
 const canvas = ref<HTMLCanvasElement>()
 const viewport = ref<HTMLElement>()
 const { width } = useElementSize(viewport)

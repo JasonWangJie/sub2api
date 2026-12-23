@@ -15,12 +15,13 @@ type APIKeyAnalyticsFilters struct {
 }
 
 type APIKeyAnalyticsRow struct {
-	APIKeyID    int64   `json:"api_key_id"`
-	Name        string  `json:"name"`
-	GroupID     *int64  `json:"group_id"`
-	GroupName   string  `json:"group_name"`
-	ActualCost  float64 `json:"actual_cost"`
-	TotalTokens int64   `json:"total_tokens,string"` // Preserve integer precision in browser clients.
+	APIKeyID     int64   `json:"api_key_id"`
+	Name         string  `json:"name"`
+	GroupID      *int64  `json:"group_id"`
+	GroupName    string  `json:"group_name"`
+	ActualCost   float64 `json:"actual_cost"`
+	TotalTokens  int64   `json:"total_tokens,string"` // Preserve integer precision in browser clients.
+	RequestCount int64   `json:"request_count"`
 }
 
 type APIKeyAnalytics struct {

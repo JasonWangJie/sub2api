@@ -28,6 +28,7 @@ func TestAPIKeyAnalyticsCurrentGroupsAndCoverage(t *testing.T) {
 		    (5, 2, 'Tea%_', 5, 'active', '2026-10-05T00:00:00Z');
 		INSERT INTO usage_logs VALUES
 		    (1, 2, 3, '2026-10-01T00:00:00Z', 2000000000, 2000000000, 2, 3, 3.50),
+		    (1, 2, 3, '2026-10-05T00:00:00Z', 0, 0, 0, 0, 0.00),
 		    (2, 2, 3, '2026-10-10T03:00:00Z', 1, 2, 3, 4, 0.01),
 		    (1, 2, 3, '2026-09-22T00:00:00Z', 100, 100, 100, 100, 90),
 		    (1, 2, 3, '2026-10-11T00:00:00Z', 100, 100, 100, 100, 90),
@@ -48,8 +49,11 @@ func TestAPIKeyAnalyticsCurrentGroupsAndCoverage(t *testing.T) {
 	require.Equal(t, "Current", all.Items[0].GroupName)
 	require.Equal(t, int64(4000000005), all.Items[0].TotalTokens)
 	require.Equal(t, 3.5, all.Items[0].ActualCost)
+	require.Equal(t, int64(2), all.Items[0].RequestCount)
 	require.Equal(t, int64(10), all.Items[1].TotalTokens)
+	require.Equal(t, int64(1), all.Items[1].RequestCount)
 	require.Zero(t, all.Items[2].TotalTokens)
+	require.Zero(t, all.Items[2].RequestCount)
 
 	filters.Search = "tea%_"
 	filtered, err := repo.GetAPIKeyAnalytics(ctx, 2, filters)

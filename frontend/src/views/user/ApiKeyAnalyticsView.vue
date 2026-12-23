@@ -86,18 +86,58 @@
           {{ coverageText }}
         </p>
         <section class="analytics-panel analytics-records">
-          <h2>{{ t('apiKeyAnalytics.records') }}</h2>
-          <div v-if="result.items.length" class="table-scroll">
-            <KeyUsageTable :rows="tableRows" />
+          <div class="records-toolbar">
+            <h2>{{ t('apiKeyAnalytics.records') }}</h2>
+            <div class="records-controls">
+              <div class="records-switch" role="group" :aria-label="t('apiKeyAnalytics.viewMode')">
+                <button
+                  v-for="option in viewOptions"
+                  :key="option.value"
+                  type="button"
+                  :aria-pressed="view === option.value"
+                  @click="view = option.value"
+                >{{ t('apiKeyAnalytics.' + option.label) }}</button>
+              </div>
+              <label v-if="view === 'prefix'" class="prefix-length">
+                {{ t('apiKeyAnalytics.prefixLength') }}
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  step="1"
+                  :value="prefixLength"
+                  @change="setPrefixLength"
+                  @keydown.enter.prevent="setPrefixLength"
+                />
+              </label>
+            </div>
+            <div class="records-switch share-metric" role="group" :aria-label="t('apiKeyAnalytics.shareMetric')">
+              <button
+                v-for="metric in usageShareMetrics"
+                :key="metric"
+                type="button"
+                :aria-pressed="shareMetric === metric"
+                @click="shareMetric = metric"
+              >{{ t('apiKeyAnalytics.' + usageShareMetricLabels[metric]) }}</button>
+            </div>
           </div>
-          <p v-else class="state">{{ emptyText }}</p>
-          <Pagination
-            v-if="result.items.length > tablePageSize"
-            v-model:page="tablePage"
-            v-model:page-size="tablePageSize"
-            :total="result.items.length"
-            :show-page-size-selector="false"
-          />
+          <div class="records-layout">
+            <div class="records-table">
+              <div v-if="table.rows.length" class="table-scroll">
+                <PrefixUsageTable v-if="visibleTable.view === 'prefix'" :groups="visibleTable.rows" :share="share" expandable />
+                <KeyUsageTable v-else :rows="visibleTable.rows" :share="share" />
+              </div>
+              <p v-else class="state">{{ emptyText }}</p>
+              <Pagination
+                v-if="table.rows.length > tablePageSize"
+                v-model:page="tablePage"
+                v-model:page-size="tablePageSize"
+                :total="table.rows.length"
+                :show-page-size-selector="false"
+              />
+            </div>
+            <KeyUsageShareChart v-if="result.coverage !== 'unavailable'" :share="share" :dark="isDark" />
+          </div>
         </section>
 
         <section v-if="names.length" class="analytics-panel analytics-chart">
@@ -105,7 +145,7 @@
             <Icon name="chartBar" size="sm" />
             <h2>{{ t('apiKeyAnalytics.compare') }}</h2>
           </div>
-          <KeyUsageChart :items="names" :dark="isDark" />
+          <KeyUsageChart :items="names" :dark="isDark" :prefix="view === 'prefix'" />
         </section>
 
         <section v-if="result.items.length" class="analytics-panel analytics-rank">
@@ -144,7 +184,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchAPIKeyAnalytics, type KeyAnalyticsQuery, type KeyAnalyticsResponse } from '@/api/apiKeyAnalytics'
 import { userGroupsAPI } from '@/api/groups'
@@ -155,13 +195,18 @@ import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { useAPIKeyFilterOptions } from '@/composables/useAPIKeyFilterOptions'
-import { analyticsDateRange, analyticsPresets, summarizeKeyNames, type AnalyticsPreset } from '@/features/api-key-analytics/analytics'
+import {
+  analyticsDateRange, analyticsPresets, groupKeyUsage, sortUsageGroups, usageShare,
+  usageShareMetricLabels, usageShareMetrics, type AnalyticsPreset, type AnalyticsView, type UsageMetric
+} from '@/features/api-key-analytics/analytics'
 import type { AnalyticsExportFormat } from '@/features/api-key-analytics/exportReport'
 import KeyUsageChart from '@/features/api-key-analytics/KeyUsageChart.vue'
 import KeyUsageLeaderboard from '@/features/api-key-analytics/KeyUsageLeaderboard.vue'
 import KeyUsageReport from '@/features/api-key-analytics/KeyUsageReport.vue'
+import KeyUsageShareChart from '@/features/api-key-analytics/KeyUsageShareChart.vue'
 import KeyUsageTable from '@/features/api-key-analytics/KeyUsageTable.vue'
-import { reportPages, type AnalyticsReport } from '@/features/api-key-analytics/reportPages'
+import PrefixUsageTable from '@/features/api-key-analytics/PrefixUsageTable.vue'
+import { reportPages, sliceAnalyticsTable, type AnalyticsReport, type AnalyticsTable } from '@/features/api-key-analytics/reportPages'
 import { useAppStore } from '@/stores/app'
 import type { Group } from '@/types'
 
@@ -184,6 +229,13 @@ const appliedQuery = shallowRef<KeyAnalyticsQuery>()
 const loading = ref(false)
 const failed = ref(false)
 const exporting = shallowRef<{ report: AnalyticsReport; index: number }>()
+const viewOptions = [
+  { value: 'prefix', label: 'prefixView' },
+  { value: 'keys', label: 'detailView' }
+] as const
+const view = ref<AnalyticsView>('prefix')
+const prefixLength = ref(2)
+const shareMetric = ref<UsageMetric>('cost')
 const tablePage = ref(1)
 const ladderPage = ref(1)
 const tablePageSize = ref(12)
@@ -203,9 +255,16 @@ const query = computed<KeyAnalyticsQuery>(() => ({
 const canExport = computed(() => Boolean(
   result.value && !loading.value && !failed.value && !exporting.value && query.value === appliedQuery.value
 ))
-const names = computed(() => summarizeKeyNames(result.value?.items ?? []))
+const keyRows = computed(() => result.value?.items ?? [])
+const nameGroups = computed(() => groupKeyUsage(keyRows.value, view.value === 'prefix' ? prefixLength.value : undefined))
+const names = computed(() => sortUsageGroups(nameGroups.value, 'tokens'))
 const ranked = computed(() => names.value.filter(item => item.tokens > 0n))
-const tableRows = computed(() => result.value?.items.slice((tablePage.value - 1) * tablePageSize.value, tablePage.value * tablePageSize.value) ?? [])
+const byShare = computed(() => sortUsageGroups(nameGroups.value, shareMetric.value))
+const share = computed(() => usageShare(byShare.value, shareMetric.value))
+const table = computed<AnalyticsTable>(() => view.value === 'prefix'
+  ? { view: 'prefix', rows: byShare.value }
+  : { view: 'keys', rows: keyRows.value })
+const visibleTable = computed(() => sliceAnalyticsTable(table.value, (tablePage.value - 1) * tablePageSize.value, tablePage.value * tablePageSize.value))
 const ladderOffset = computed(() => 3 + (ladderPage.value - 1) * ladderPageSize.value)
 const ladderRows = computed(() => ranked.value.slice(ladderOffset.value, ladderOffset.value + ladderPageSize.value))
 const emptyText = computed(() => t(result.value?.coverage === 'unavailable' ? 'apiKeyAnalytics.unavailable' : 'apiKeyAnalytics.noKeys'))
@@ -219,6 +278,23 @@ const coverageText = computed(() => {
   }
   return t('apiKeyAnalytics.available')
 })
+
+watch([view, prefixLength], () => {
+  tablePage.value = 1
+  ladderPage.value = 1
+})
+
+watch(shareMetric, () => {
+  if (view.value === 'prefix') tablePage.value = 1
+})
+
+function setPrefixLength(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  if (Number.isFinite(input.valueAsNumber)) {
+    prefixLength.value = Math.max(1, Math.min(100, Math.trunc(input.valueAsNumber)))
+  }
+  input.value = String(prefixLength.value)
+}
 
 async function loadGroups() {
   try {
@@ -267,7 +343,10 @@ async function download(format: AnalyticsExportFormat) {
   if (!canExport.value || !result.value || !appliedQuery.value) return
   const filters = appliedQuery.value
   const report: AnalyticsReport = {
-    pages: reportPages(result.value.items, names.value, ranked.value),
+    pages: reportPages(table.value, names.value, ranked.value),
+    share: share.value,
+    view: view.value,
+    prefixLength: prefixLength.value,
     leaderTokens: ranked.value[0]?.tokens ?? 0n,
     period: filters.start_date + ' – ' + filters.end_date,
     search: filters.search || t('apiKeyAnalytics.anyName'),
@@ -377,7 +456,35 @@ onBeforeUnmount(() => {
 .coverage-note svg { flex: 0 0 auto; }
 .coverage-note--limited { background: var(--usage-subtle); border-radius: .45rem; padding: .55rem .65rem; color: var(--usage-title); }
 .analytics-page h2 { font-size: 1.04rem; font-weight: 700; line-height: 1.25; }
-.analytics-records h2 { padding: .9rem .95rem; }
+.analytics-records { padding: .85rem .9rem; }
+.records-toolbar, .records-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .8rem; }
+.records-toolbar { margin-bottom: .75rem; }
+.records-toolbar h2 { margin-inline-end: .35rem; }
+.records-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: .15rem;
+  padding: .16rem;
+  border: 1px solid var(--usage-border);
+  border-radius: .55rem;
+  background: var(--usage-subtle);
+}
+.records-switch button { padding: .25rem .53rem; border-radius: .38rem; color: var(--usage-muted); font-size: .76rem; }
+.records-switch button:hover { color: var(--usage-title); }
+.records-switch button[aria-pressed='true'] { background: var(--usage-surface); color: var(--usage-token); font-weight: 700; }
+.share-metric { margin-inline-start: auto; }
+.prefix-length { display: inline-flex; align-items: center; gap: .38rem; color: var(--usage-muted); font-size: .78rem; }
+.prefix-length input {
+  width: 3.55rem;
+  padding: .25rem .25rem .25rem .4rem;
+  border: 1px solid var(--usage-border);
+  border-radius: .4rem;
+  background: var(--usage-surface);
+  color: var(--usage-title);
+  font-variant-numeric: tabular-nums;
+}
+.records-layout { display: grid; align-items: start; gap: .75rem; }
+.records-table { min-width: 0; border: 1px solid var(--usage-border); border-radius: .7rem; overflow: hidden; }
 .table-scroll { overflow-x: auto; }
 .section-heading { display: flex; align-items: center; gap: .55rem; margin-bottom: .95rem; }
 .section-heading > svg { color: var(--usage-token); }
@@ -385,9 +492,14 @@ onBeforeUnmount(() => {
 .analytics-rank { padding-top: 1.15rem; }
 .analytics-rank :deep(nav) { box-shadow: none; }
 .state { display: flex; min-height: 5rem; align-items: center; justify-content: center; gap: .55rem; padding: 1rem; font-size: .875rem; color: var(--usage-muted); }
+@media (min-width: 1150px) {
+  .records-layout:has(.usage-share) { grid-template-columns: minmax(0, 1fr) minmax(238px, 26%); }
+}
 @media (max-width: 639px) {
   .analytics-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .analytics-fields > div:first-child { grid-column: 1 / -1; }
   .analytics-dates > .filter-label { flex-basis: 100%; }
+  .records-toolbar h2 { flex-basis: 100%; }
+  .share-metric { margin-inline-start: 0; }
 }
 </style>
