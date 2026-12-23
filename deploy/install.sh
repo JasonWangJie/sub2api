@@ -661,9 +661,15 @@ download_and_extract() {
     # Create install directory
     mkdir -p "$INSTALL_DIR"
 
-    # Copy binary
-    cp "$TEMP_DIR/sub2api" "$INSTALL_DIR/sub2api"
-    chmod +x "$INSTALL_DIR/sub2api"
+    # Atomic replacement via staging file in the same directory so upgrading a
+    # live running binary never triggers Linux ETXTBSY ("Text file busy").
+    local staged_bin="$INSTALL_DIR/.sub2api.new.$$"
+    cp "$TEMP_DIR/sub2api" "$staged_bin"
+    chmod 0755 "$staged_bin"
+    if id "$SERVICE_USER" &>/dev/null; then
+        chown "$SERVICE_USER:$SERVICE_USER" "$staged_bin"
+    fi
+    mv -f "$staged_bin" "$INSTALL_DIR/sub2api"
 
     # Copy deploy files if they exist in the archive
     if [ -d "$TEMP_DIR/deploy" ]; then
@@ -734,6 +740,7 @@ User=sub2api
 Group=sub2api
 WorkingDirectory=/opt/sub2api
 ExecStart=/opt/sub2api/sub2api
+ExecReload=/bin/kill -USR2 \$MAINPID
 Restart=always
 RestartSec=5
 StandardOutput=journal
@@ -892,27 +899,19 @@ upgrade() {
     CURRENT_VERSION=$("$INSTALL_DIR/sub2api" --version 2>/dev/null | grep -oE "$VERSION_GREP_RE" | head -1 || echo "unknown")
     print_info "$(msg 'current_version'): $CURRENT_VERSION"
 
-    # Stop service
-    if systemctl is-active --quiet sub2api; then
-        print_info "$(msg 'stopping_service')"
-        systemctl stop sub2api
-    fi
+    # Resolve the new version while the current service is running.
+    get_latest_version
 
     # Backup current binary and config
     cp "$INSTALL_DIR/sub2api" "$INSTALL_DIR/sub2api.backup"
     print_info "$(msg 'backup_created'): $INSTALL_DIR/sub2api.backup"
     backup_config
 
-    # Download and install new version
-    get_latest_version
     download_and_extract
-
-    # Set permissions
     chown "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR/sub2api"
 
-    # Start service
     print_info "$(msg 'starting_service')"
-    systemctl start sub2api
+    systemctl restart sub2api
 
     print_success "$(msg 'upgrade_complete')"
 }
@@ -945,12 +944,6 @@ install_version() {
         exit 0
     fi
 
-    # Stop service if running
-    if systemctl is-active --quiet sub2api; then
-        print_info "$(msg 'stopping_service')"
-        systemctl stop sub2api
-    fi
-
     # Backup current binary (for potential recovery)
     if [ -f "$INSTALL_DIR/sub2api" ]; then
         local backup_name
@@ -967,15 +960,14 @@ install_version() {
     # Set LATEST_VERSION to the target version for download_and_extract
     LATEST_VERSION="$target_version"
 
-    # Download and install
+    # Download and install atomically while service stays online
     download_and_extract
 
     # Set permissions
     chown "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR/sub2api"
 
-    # Start service
     print_info "$(msg 'starting_service')"
-    if systemctl start sub2api; then
+    if systemctl restart sub2api; then
         print_success "$(msg 'service_started')"
     else
         print_error "$(msg 'service_start_failed')"

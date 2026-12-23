@@ -10,6 +10,7 @@ const (
 	ImageBillingSize1K = "1K"
 	ImageBillingSize2K = "2K"
 	ImageBillingSize4K = "4K"
+	ImageBillingSize8K = "8K"
 
 	ImageSizeSourceOutput  = "output"
 	ImageSizeSourceInput   = "input"
@@ -30,7 +31,7 @@ func ClassifyImageBillingTier(size string) (string, bool) {
 }
 
 // ClassifyGeminiImageBillingTier maps Gemini image sizes onto the shared
-// 1K/2K/4K tariff. Gemini tiers are defined by the short edge (~1024/2048/4096)
+// 1K/2K/4K/8K tariff. Gemini tiers are defined by the short edge
 // while aspect ratio stretches the long edge, so long-edge OpenAI rules must
 // not be reused or non-square 1K/2K outputs are overbilled.
 func ClassifyGeminiImageBillingTier(size string) (string, bool) {
@@ -54,10 +55,14 @@ func classifyImageBillingTier(size string, useShortEdge bool) (string, bool) {
 		return ImageBillingSize2K, true
 	case "4k":
 		return ImageBillingSize4K, true
+	case "8k":
+		return ImageBillingSize8K, true
 	case "2048x2048", "2048x1152":
 		return ImageBillingSize2K, true
 	case "3840x2160", "2160x3840":
 		return ImageBillingSize4K, true
+	case "7680x4320", "4320x7680", "8192x8192":
+		return ImageBillingSize8K, true
 	}
 
 	width, height, ok := parseImageBillingDimensions(trimmed)
@@ -77,8 +82,10 @@ func classifyImageBillingTier(size string, useShortEdge bool) (string, bool) {
 		return ImageBillingSize1K, true
 	case edge <= 2048:
 		return ImageBillingSize2K, true
-	default:
+	case edge <= 4096:
 		return ImageBillingSize4K, true
+	default:
+		return ImageBillingSize8K, true
 	}
 }
 
@@ -106,7 +113,7 @@ func ResolveGeminiImageBillingSize(inputSize string, outputSizes []string) Image
 
 func isExplicitImageBillingTier(size string) bool {
 	switch strings.ToLower(strings.TrimSpace(size)) {
-	case "0.5k", "1k", "2k", "4k":
+	case "0.5k", "1k", "2k", "4k", "8k":
 		return true
 	default:
 		return false
@@ -153,7 +160,7 @@ func resolveImageBillingSize(inputSize string, outputSizes []string, gemini bool
 		}
 	}
 
-	// Workbench / async clients select an explicit 1K/2K/4K (or 0.5K→1K) tariff.
+	// Workbench / async clients select an explicit tariff (0.5K uses the 1K tariff).
 	// Aspect-ratio mapped WxH must not reclassify a requested 1K into 2K/4K.
 	if explicitTier != "" {
 		explicitBreakdown := map[string]int{}
@@ -310,6 +317,8 @@ func imageTierRank(tier string) int {
 		return 2
 	case ImageBillingSize4K:
 		return 3
+	case ImageBillingSize8K:
+		return 4
 	default:
 		return 0
 	}
@@ -320,7 +329,7 @@ func normalizeImageSizeBreakdown(in map[string]int) map[string]int {
 		return nil
 	}
 	out := make(map[string]int, len(in))
-	for _, tier := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K} {
+	for _, tier := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K, ImageBillingSize8K} {
 		if count := in[tier]; count > 0 {
 			out[tier] = count
 		}

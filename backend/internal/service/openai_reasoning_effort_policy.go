@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -579,13 +578,7 @@ func applyReasoningEffortPolicy(body []byte, modelOverride, maxEffort string, ma
 
 	result := body
 	changed := false
-	paths := []string{"reasoning.effort", "reasoning_effort", "output_config.effort"}
-	if _, index := latestResponsesInputEffort(body); index >= 0 {
-		// Earlier configuration updates describe past turns, which clients
-		// may replay for prompt caching. Apply policy to the current turn.
-		paths = append(paths, fmt.Sprintf("input.%d.reasoning.effort", index))
-	}
-	for _, path := range paths {
+	for _, path := range []string{"reasoning.effort", "reasoning_effort", "output_config.effort"} {
 		field := gjson.GetBytes(result, path)
 		if !field.Exists() || field.Type != gjson.String {
 			continue
@@ -634,50 +627,17 @@ func applyReasoningEffortPolicy(body []byte, modelOverride, maxEffort string, ma
 		changed = true
 	}
 
-	if bytes.Contains(result, []byte(responsesConfigurationUpdate)) || JSONMayEscapePlainASCII(result) {
-		input := parseRawJSONView(result).Get("input")
-		if input.IsArray() {
-			// Codex CLI durably appends configuration_update items to input[] across
-			// turns without removing prior updates until compaction. Evaluate only the
-			// latest recognized update so superseded historical entries neither lock
-			// out a compliant turn under deny nor mutate prompt-cache prefixes under
-			// downgrade, while trailing empty/unrecognized strings cannot shadow an
-			// active disallowed effort.
-			lastIdx := -1
-			lastEffort := ""
-			idx := 0
-			input.ForEach(func(_, item gjson.Result) bool {
-				curIdx := idx
-				idx++
-				if item.Get("type").Str != responsesConfigurationUpdate {
-					return true
-				}
-				field := item.Get("reasoning.effort")
-				if !field.Exists() || field.Type != gjson.String {
-					return true
-				}
-				original := strings.TrimSpace(field.String())
-				if original == "" {
-					return true
-				}
-				if normalizeReasoningEffortMappingSource(original) != "" || isGPT63PersistentEffort(requestModel, original) {
-					lastIdx = curIdx
-					lastEffort = original
-				}
-				return true
-			})
-			if lastIdx >= 0 {
-				effective, mutated, err := evaluateEffort(lastEffort)
-				if err != nil {
-					return body, false, err
-				}
-				if mutated {
-					updated, err := sjson.SetBytes(result, fmt.Sprintf("input.%d.reasoning.effort", lastIdx), effective)
-					if err == nil {
-						result = updated
-						changed = true
-					}
-				}
+	// Inspect only the active turn. Earlier updates belong to the prompt-cache prefix.
+	if lastIdx, lastEffort := latestResponsesInputEffort(result, recognizedResponsesEffort(requestModel)); lastIdx >= 0 {
+		effective, mutated, err := evaluateEffort(lastEffort)
+		if err != nil {
+			return body, false, err
+		}
+		if mutated {
+			updated, err := sjson.SetBytes(result, fmt.Sprintf("input.%d.reasoning.effort", lastIdx), effective)
+			if err == nil {
+				result = updated
+				changed = true
 			}
 		}
 	}
