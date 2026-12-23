@@ -60,7 +60,11 @@
       </template>
 
       <template #actions>
-        <div class="flex justify-end gap-3">
+        <div class="flex flex-wrap justify-end gap-3">
+          <RouterLink to="/keys/analytics" class="btn btn-secondary gap-2">
+            <Icon name="chartBar" size="sm" />
+            {{ t('apiKeyAnalytics.title') }}
+          </RouterLink>
           <button
             @click="loadApiKeys"
             :disabled="loading"
@@ -1261,6 +1265,7 @@ import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
 import type { Column } from '@/components/common/types'
 import type { BatchApiKeyUsageStats } from '@/api/usage'
 import { formatDateTime } from '@/utils/format'
+import { useAPIKeyFilterOptions } from '@/composables/useAPIKeyFilterOptions'
 import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
@@ -1543,20 +1548,7 @@ const shouldSubmitEditStatus = (key: ApiKey, status: 'active' | 'inactive') => {
   return true
 }
 
-// Filter dropdown options
-const groupFilterOptions = computed(() => [
-  { value: '', label: t('keys.allGroups') },
-  { value: 0, label: t('keys.noGroup') },
-  ...groups.value.map((g) => ({ value: g.id, label: g.name, isMaintenance: g.is_maintenance }))
-])
-
-const statusFilterOptions = computed(() => [
-  { value: '', label: t('keys.allStatus') },
-  { value: 'active', label: t('keys.status.active') },
-  { value: 'inactive', label: t('keys.status.inactive') },
-  { value: 'quota_exhausted', label: t('keys.status.quota_exhausted') },
-  { value: 'expired', label: t('keys.status.expired') }
-])
+const { groupFilterOptions, statusFilterOptions } = useAPIKeyFilterOptions(groups)
 
 const onFilterChange = () => {
   selectedIds.value = []

@@ -8,6 +8,8 @@
       type="text"
       class="input pl-10"
       :placeholder="placeholder"
+      :aria-label="placeholder"
+      :maxlength="maxLength"
     />
   </div>
 </template>
@@ -21,6 +23,7 @@ const props = withDefaults(defineProps<{
   modelValue: string
   placeholder?: string
   debounceMs?: number
+  maxLength?: number
 }>(), {
   placeholder: 'Search...',
   debounceMs: 300

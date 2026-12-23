@@ -1,0 +1,393 @@
+<template>
+  <AppLayout>
+    <div class="analytics-page" :aria-busy="loading">
+      <header class="analytics-header">
+        <div>
+          <RouterLink to="/keys" class="analytics-back">
+            <Icon name="arrowLeft" size="sm" />
+            {{ t('nav.apiKeys') }}
+          </RouterLink>
+          <h1>{{ t('apiKeyAnalytics.title') }}</h1>
+        </div>
+        <div class="analytics-exports">
+          <button class="btn btn-secondary gap-2" type="button" :disabled="!canExport" @click="download('image')">
+            <Icon name="download" size="sm" />{{ t('apiKeyAnalytics.exportImage') }}
+          </button>
+          <button class="btn btn-secondary gap-2" type="button" :disabled="!canExport" @click="download('pdf')">
+            <Icon name="document" size="sm" />{{ t('apiKeyAnalytics.exportPDF') }}
+          </button>
+          <span v-if="exporting" role="status" class="export-progress">{{ t('apiKeyAnalytics.exporting') }}</span>
+        </div>
+      </header>
+
+      <div class="analytics-panel analytics-filters">
+        <div class="analytics-fields">
+          <div>
+            <span class="filter-label">{{ t('apiKeyAnalytics.keyName') }}</span>
+            <SearchInput v-model="search" :placeholder="t('apiKeyAnalytics.search')" :max-length="100" @search="loadReport" />
+          </div>
+          <div>
+            <label class="filter-label" for="key-analytics-group">{{ t('apiKeyAnalytics.groupFilter') }}</label>
+            <Select
+              id="key-analytics-group"
+              v-model="group"
+              :options="analyticsGroups"
+              :aria-label="t('apiKeyAnalytics.groupFilter')"
+              @change="loadReport"
+            />
+          </div>
+          <div>
+            <label class="filter-label" for="key-analytics-status">{{ t('apiKeyAnalytics.statusFilter') }}</label>
+            <Select
+              id="key-analytics-status"
+              v-model="status"
+              :options="statusFilterOptions"
+              :aria-label="t('apiKeyAnalytics.statusFilter')"
+              @change="loadReport"
+            />
+          </div>
+        </div>
+        <p v-if="groupFailed" class="group-error" role="status">
+          {{ t('apiKeyAnalytics.groupError') }}
+          <button class="analytics-back" type="button" @click="loadGroups">{{ t('apiKeyAnalytics.reload') }}</button>
+        </p>
+        <div class="analytics-dates">
+          <span class="filter-label">{{ t('apiKeyAnalytics.dateFilter') }}</span>
+          <DateRangePicker
+            :start-date="range.startDate"
+            :end-date="range.endDate"
+            :show-presets="false"
+            validate-range
+            @change="setRange"
+          />
+          <div class="date-presets" role="group" :aria-label="t('apiKeyAnalytics.dateFilter')">
+            <button
+              v-for="preset in analyticsPresets"
+              :key="preset"
+              type="button"
+              :aria-pressed="selectedPreset === preset"
+              @click="applyPreset(preset)"
+            >{{ t('apiKeyAnalytics.' + preset) }}</button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="loading || (!result && !failed)" class="analytics-panel state" role="status">
+        <Icon name="refresh" size="sm" class="animate-spin motion-reduce:animate-none" />
+        {{ t('common.loading') }}
+      </div>
+      <div v-else-if="failed" class="analytics-panel state" role="alert">
+        {{ t('apiKeyAnalytics.loadError') }}
+        <button type="button" class="btn btn-secondary btn-sm" @click="loadReport">{{ t('apiKeyAnalytics.reload') }}</button>
+      </div>
+      <template v-else-if="result">
+        <p v-if="result.coverage !== 'unavailable'" class="coverage-note" :class="{ 'coverage-note--limited': result.coverage === 'partial' }">
+          <Icon name="calendar" size="sm" />
+          {{ coverageText }}
+        </p>
+        <section class="analytics-panel analytics-records">
+          <h2>{{ t('apiKeyAnalytics.records') }}</h2>
+          <div v-if="result.items.length" class="table-scroll">
+            <KeyUsageTable :rows="tableRows" />
+          </div>
+          <p v-else class="state">{{ emptyText }}</p>
+          <Pagination
+            v-if="result.items.length > tablePageSize"
+            v-model:page="tablePage"
+            v-model:page-size="tablePageSize"
+            :total="result.items.length"
+            :show-page-size-selector="false"
+          />
+        </section>
+
+        <section v-if="names.length" class="analytics-panel analytics-chart">
+          <div class="section-heading">
+            <Icon name="chartBar" size="sm" />
+            <h2>{{ t('apiKeyAnalytics.compare') }}</h2>
+          </div>
+          <KeyUsageChart :items="names" :dark="isDark" />
+        </section>
+
+        <section v-if="result.items.length" class="analytics-panel analytics-rank">
+          <div class="section-heading">
+            <Icon name="trophy" size="sm" />
+            <h2>{{ t('apiKeyAnalytics.leaderboard') }}</h2>
+          </div>
+          <KeyUsageLeaderboard
+            v-if="ranked.length"
+            :podium="ranked.slice(0, 3)"
+            :rows="ladderRows"
+            :offset="ladderOffset"
+            :leader-tokens="ranked[0].tokens"
+          />
+          <p v-else class="state">{{ t('apiKeyAnalytics.noRank') }}</p>
+          <Pagination
+            v-if="ranked.length - 3 > ladderPageSize"
+            v-model:page="ladderPage"
+            v-model:page-size="ladderPageSize"
+            :total="ranked.length - 3"
+            :show-page-size-selector="false"
+          />
+        </section>
+      </template>
+
+      <Teleport to="body">
+        <KeyUsageReport
+          v-if="exporting"
+          :report="exporting.report"
+          :page="exporting.report.pages[exporting.index]"
+          :index="exporting.index"
+        />
+      </Teleport>
+    </div>
+  </AppLayout>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { fetchAPIKeyAnalytics, type KeyAnalyticsQuery, type KeyAnalyticsResponse } from '@/api/apiKeyAnalytics'
+import { userGroupsAPI } from '@/api/groups'
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import Pagination from '@/components/common/Pagination.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import Select from '@/components/common/Select.vue'
+import Icon from '@/components/icons/Icon.vue'
+import AppLayout from '@/components/layout/AppLayout.vue'
+import { useAPIKeyFilterOptions } from '@/composables/useAPIKeyFilterOptions'
+import { analyticsDateRange, analyticsPresets, summarizeKeyNames, type AnalyticsPreset } from '@/features/api-key-analytics/analytics'
+import type { AnalyticsExportFormat } from '@/features/api-key-analytics/exportReport'
+import KeyUsageChart from '@/features/api-key-analytics/KeyUsageChart.vue'
+import KeyUsageLeaderboard from '@/features/api-key-analytics/KeyUsageLeaderboard.vue'
+import KeyUsageReport from '@/features/api-key-analytics/KeyUsageReport.vue'
+import KeyUsageTable from '@/features/api-key-analytics/KeyUsageTable.vue'
+import { reportPages, type AnalyticsReport } from '@/features/api-key-analytics/reportPages'
+import { useAppStore } from '@/stores/app'
+import type { Group } from '@/types'
+
+const { t, locale } = useI18n()
+const appStore = useAppStore()
+const groups = ref<Group[]>([])
+const groupFailed = ref(false)
+const { groupFilterOptions, statusFilterOptions } = useAPIKeyFilterOptions(groups)
+const analyticsGroups = computed(() => groupFilterOptions.value.map(option => ({
+  ...option,
+  label: option.label + (option.isMaintenance ? t('groups.maintenanceUnavailable') : '')
+})))
+const search = ref('')
+const group = ref<number | ''>('')
+const status = ref<NonNullable<KeyAnalyticsQuery['status']> | ''>('')
+const range = ref(analyticsDateRange('thisMonth'))
+const selectedPreset = ref<AnalyticsPreset | null>('thisMonth')
+const result = shallowRef<KeyAnalyticsResponse>()
+const appliedQuery = shallowRef<KeyAnalyticsQuery>()
+const loading = ref(false)
+const failed = ref(false)
+const exporting = shallowRef<{ report: AnalyticsReport; index: number }>()
+const tablePage = ref(1)
+const ladderPage = ref(1)
+const tablePageSize = ref(12)
+const ladderPageSize = ref(16)
+const isDark = ref(false)
+let observer: MutationObserver | undefined
+let activeRequest: AbortController | undefined
+let disposed = false
+
+const query = computed<KeyAnalyticsQuery>(() => ({
+  search: search.value.trim() || undefined,
+  group_id: group.value === '' ? undefined : group.value,
+  status: status.value || undefined,
+  start_date: range.value.startDate,
+  end_date: range.value.endDate
+}))
+const canExport = computed(() => Boolean(
+  result.value && !loading.value && !failed.value && !exporting.value && query.value === appliedQuery.value
+))
+const names = computed(() => summarizeKeyNames(result.value?.items ?? []))
+const ranked = computed(() => names.value.filter(item => item.tokens > 0n))
+const tableRows = computed(() => result.value?.items.slice((tablePage.value - 1) * tablePageSize.value, tablePage.value * tablePageSize.value) ?? [])
+const ladderOffset = computed(() => 3 + (ladderPage.value - 1) * ladderPageSize.value)
+const ladderRows = computed(() => ranked.value.slice(ladderOffset.value, ladderOffset.value + ladderPageSize.value))
+const emptyText = computed(() => t(result.value?.coverage === 'unavailable' ? 'apiKeyAnalytics.unavailable' : 'apiKeyAnalytics.noKeys'))
+const coverageText = computed(() => {
+  if (result.value?.coverage === 'unavailable') return t('apiKeyAnalytics.unavailable')
+  if (result.value?.coverage === 'partial' && result.value.retained_from) {
+    const start = new Intl.DateTimeFormat(locale.value, {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+    }).format(new Date(result.value.retained_from))
+    return t('apiKeyAnalytics.partial', { start, end: appliedQuery.value?.end_date })
+  }
+  return t('apiKeyAnalytics.available')
+})
+
+async function loadGroups() {
+  try {
+    groups.value = await userGroupsAPI.getAvailable()
+    groupFailed.value = false
+  } catch {
+    groupFailed.value = true
+  }
+}
+
+async function loadReport() {
+  if (disposed) return
+  const filters = query.value
+  activeRequest?.abort()
+  const request = new AbortController()
+  activeRequest = request
+  loading.value = true
+  failed.value = false
+  try {
+    const data = await fetchAPIKeyAnalytics(filters, request.signal)
+    if (request.signal.aborted) return
+    appliedQuery.value = filters
+    result.value = data
+    tablePage.value = 1
+    ladderPage.value = 1
+  } catch {
+    if (!request.signal.aborted) failed.value = true
+  } finally {
+    if (activeRequest === request) loading.value = false
+  }
+}
+
+function applyPreset(preset: AnalyticsPreset) {
+  selectedPreset.value = preset
+  range.value = analyticsDateRange(preset)
+  void loadReport()
+}
+
+function setRange(dates: { startDate: string; endDate: string }) {
+  range.value = dates
+  selectedPreset.value = null
+  void loadReport()
+}
+
+async function download(format: AnalyticsExportFormat) {
+  if (!canExport.value || !result.value || !appliedQuery.value) return
+  const filters = appliedQuery.value
+  const report: AnalyticsReport = {
+    pages: reportPages(result.value.items, names.value, ranked.value),
+    leaderTokens: ranked.value[0]?.tokens ?? 0n,
+    period: filters.start_date + ' – ' + filters.end_date,
+    search: filters.search || t('apiKeyAnalytics.anyName'),
+    group: analyticsGroups.value.find(option => option.value === (filters.group_id ?? ''))?.label ?? '',
+    status: statusFilterOptions.value.find(option => option.value === (filters.status ?? ''))?.label ?? '',
+    coverage: coverageText.value,
+    empty: emptyText.value
+  }
+  exporting.value = { report, index: 0 }
+  try {
+    const { exportAnalyticsReport } = await import('@/features/api-key-analytics/exportReport')
+    const saved = await exportAnalyticsReport(format, 'api-key-analytics_' + filters.start_date + '_' + filters.end_date, report.pages.length, async index => {
+      if (disposed) throw new Error('Analytics report closed')
+      exporting.value = { report, index }
+      await nextTick()
+      await document.fonts?.ready
+      const page = document.querySelector<HTMLElement>('[data-key-usage-report-sheet]')
+      if (!page) throw new Error('Analytics report unavailable')
+      return page
+    })
+    if (saved === 'archive') appStore.showInfo(t('apiKeyAnalytics.imageArchive'))
+  } catch {
+    if (!disposed) appStore.showError(t('apiKeyAnalytics.exportError'))
+  } finally {
+    exporting.value = undefined
+  }
+}
+
+onMounted(() => {
+  const readTheme = () => { isDark.value = document.documentElement.classList.contains('dark') }
+  readTheme()
+  observer = new MutationObserver(readTheme)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+  void loadGroups()
+  void loadReport()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  observer?.disconnect()
+  activeRequest?.abort()
+})
+</script>
+
+<style scoped>
+.analytics-page {
+  --usage-surface: #fff;
+  --usage-title: #142a43;
+  --usage-muted: #50647d;
+  --usage-border: #dce6f0;
+  --usage-subtle: #eef5fa;
+  --usage-token: #0a6281;
+  display: grid;
+  gap: 1rem;
+  width: min(100%, 92rem);
+  margin-inline: auto;
+  min-width: 0;
+  color: var(--usage-title);
+}
+:global(.dark) .analytics-page {
+  --usage-surface: #182438;
+  --usage-title: #eaf2fc;
+  --usage-muted: #aabfd8;
+  --usage-border: #31425a;
+  --usage-subtle: #21344a;
+  --usage-token: #7bd9eb;
+}
+.analytics-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+}
+.analytics-header { margin-bottom: .15rem; }
+.analytics-header h1 { margin-top: .15rem; font-size: clamp(1.6rem, 4.5vw, 2.35rem); line-height: 1.2; font-weight: 750; }
+.analytics-back { display: inline-flex; align-items: center; gap: .35rem; color: var(--usage-token); font-size: .875rem; font-weight: 600; }
+.analytics-back:hover { text-decoration: underline; }
+.analytics-exports { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.export-progress, .group-error { font-size: .8125rem; color: var(--usage-muted); }
+.group-error { margin-top: .6rem; }
+.analytics-panel { min-width: 0; border: 1px solid var(--usage-border); border-radius: .9rem; background: var(--usage-surface); }
+.analytics-filters, .analytics-chart, .analytics-rank { padding: clamp(.65rem, 2vw, 1.15rem); }
+.analytics-fields { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: .65rem; }
+.analytics-fields > div { min-width: 0; }
+.filter-label { display: block; margin-bottom: .3rem; font-size: .8rem; font-weight: 650; color: var(--usage-muted); }
+.analytics-dates { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .8rem; margin-top: .85rem; }
+.analytics-dates > .filter-label { margin: 0; }
+.date-presets { display: flex; flex-wrap: wrap; gap: .3rem; }
+.date-presets button {
+  border: 1px solid var(--usage-border);
+  border-radius: .45rem;
+  color: var(--usage-muted);
+  padding: .26rem .56rem;
+  font-size: .8125rem;
+}
+.date-presets button:hover { background: var(--usage-subtle); }
+.date-presets button[aria-pressed='true'] { border-color: var(--usage-token); color: var(--usage-token); background: var(--usage-subtle); font-weight: 650; }
+.coverage-note {
+  display: flex;
+  gap: .38rem;
+  align-items: center;
+  padding: .1rem .4rem;
+  color: var(--usage-muted);
+  font-size: .82rem;
+}
+.coverage-note svg { flex: 0 0 auto; }
+.coverage-note--limited { background: var(--usage-subtle); border-radius: .45rem; padding: .55rem .65rem; color: var(--usage-title); }
+.analytics-page h2 { font-size: 1.04rem; font-weight: 700; line-height: 1.25; }
+.analytics-records h2 { padding: .9rem .95rem; }
+.table-scroll { overflow-x: auto; }
+.section-heading { display: flex; align-items: center; gap: .55rem; margin-bottom: .95rem; }
+.section-heading > svg { color: var(--usage-token); }
+.analytics-chart { background: linear-gradient(150deg, var(--usage-surface) 55%, var(--usage-subtle)); }
+.analytics-rank { padding-top: 1.15rem; }
+.analytics-rank :deep(nav) { box-shadow: none; }
+.state { display: flex; min-height: 5rem; align-items: center; justify-content: center; gap: .55rem; padding: 1rem; font-size: .875rem; color: var(--usage-muted); }
+@media (max-width: 639px) {
+  .analytics-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .analytics-fields > div:first-child { grid-column: 1 / -1; }
+  .analytics-dates > .filter-label { flex-basis: 100%; }
+}
+</style>

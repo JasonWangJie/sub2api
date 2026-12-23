@@ -23,7 +23,7 @@
     <Transition name="date-picker-dropdown">
       <div v-if="isOpen" class="date-picker-dropdown">
         <!-- Quick presets -->
-        <div class="date-picker-presets">
+        <div v-if="showPresets" class="date-picker-presets">
           <button
             v-for="preset in presets"
             :key="preset.value"
@@ -34,7 +34,7 @@
           </button>
         </div>
 
-        <div class="date-picker-divider"></div>
+        <div v-if="showPresets" class="date-picker-divider"></div>
 
         <!-- Custom date range inputs -->
         <div class="date-picker-custom">
@@ -43,6 +43,7 @@
             <input
               type="date"
               v-model="localStartDate"
+              :aria-label="t('dates.startDate')"
               :max="localEndDate || tomorrow()"
               class="date-picker-input"
               @change="onDateChange"
@@ -56,6 +57,7 @@
             <input
               type="date"
               v-model="localEndDate"
+              :aria-label="t('dates.endDate')"
               :min="localStartDate"
               :max="tomorrow()"
               class="date-picker-input"
@@ -66,7 +68,7 @@
 
         <!-- Apply button -->
         <div class="date-picker-actions">
-          <button @click="apply" class="date-picker-apply">
+          <button @click="apply" class="date-picker-apply" :disabled="validateRange && !validRange">
             {{ t('dates.apply') }}
           </button>
         </div>
@@ -89,6 +91,8 @@ interface DatePreset {
 interface Props {
   startDate: string
   endDate: string
+  showPresets?: boolean
+  validateRange?: boolean
 }
 
 interface Emits {
@@ -97,7 +101,7 @@ interface Emits {
   (e: 'change', range: { startDate: string; endDate: string; preset: string | null }): void
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { showPresets: true, validateRange: false })
 const emit = defineEmits<Emits>()
 
 const { t, locale } = useI18n()
@@ -212,7 +216,7 @@ const presets: DatePreset[] = [
 ]
 
 const displayValue = computed(() => {
-  if (activePreset.value) {
+  if (props.showPresets && activePreset.value) {
     const preset = presets.find((p) => p.value === activePreset.value)
     if (preset) return t(preset.labelKey)
   }
@@ -228,6 +232,7 @@ const displayValue = computed(() => {
 })
 
 const formatDate = (dateStr: string): string => {
+  if (!props.showPresets) return dateStr
   const date = new Date(dateStr + 'T00:00:00')
   const dateLocale = locale.value === 'zh' ? 'zh-CN' : 'en-US'
   return date.toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })
@@ -260,7 +265,12 @@ const toggle = () => {
   isOpen.value = !isOpen.value
 }
 
+const validRange = computed(() => Boolean(
+  localStartDate.value && localEndDate.value && localStartDate.value <= localEndDate.value
+))
+
 const apply = () => {
+  if (props.validateRange && !validRange.value) return
   emit('update:startDate', localStartDate.value)
   emit('update:endDate', localEndDate.value)
   emit('change', {

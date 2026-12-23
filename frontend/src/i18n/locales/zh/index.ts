@@ -9,8 +9,10 @@ import asyncImageTasks from './asyncImageTasks'
 import imageWorkflow from './imageWorkflow'
 import admin from './admin'
 import misc from './misc'
+import apiKeyAnalytics from './apiKeyAnalytics'
 
 export default {
+  apiKeyAnalytics,
   adminAccessKeys,
   mcp,
   ...landing,

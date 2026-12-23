@@ -216,6 +216,17 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/keys/analytics',
+    name: 'APIKeyAnalytics',
+    component: () => import('@/views/user/ApiKeyAnalyticsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'API Key Analytics',
+      titleKey: 'apiKeyAnalytics.title'
+    }
+  },
+  {
     path: '/batch-image',
     name: 'BatchImageGuide',
     alias: '/docs/batch-image',

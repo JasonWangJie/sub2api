@@ -228,6 +228,7 @@ const mountView = async (renderGroups = false) => {
   const wrapper = mount(KeysView, {
     global: {
       stubs: {
+        RouterLink: true,
         AppLayout: AppLayoutStub,
         TablePageLayout: TablePageLayoutStub,
         DataTable: DataTableStub,

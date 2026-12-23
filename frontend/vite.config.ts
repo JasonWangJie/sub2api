@@ -216,6 +216,12 @@ export default defineConfig(({ mode }) => {
               return 'vendor-stripe'
             }
 
+            // Keep the report exporters and their private dependencies behind the export action.
+            const reportExportPackage = /\/node_modules\/(?:jspdf|html2canvas|fflate|fast-png|iobuffer|pako|canvg|core-js|regenerator-runtime|raf|performance-now|rgbcolor|stackblur-canvas|svg-pathdata|css-line-break|text-segmentation|utrie|base64-arraybuffer)\//
+            if (reportExportPackage.test(id)) {
+              return
+            }
+
             // 其他小型第三方库合并
             return 'vendor-misc'
           }
