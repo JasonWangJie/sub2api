@@ -8,6 +8,76 @@ const maxCanvasPixels = 16_000_000
 
 type ReportImage = { blob: Blob; width: number; height: number }
 
+const captureColorProperties = [
+  'color', 'background-color', 'background-image',
+  'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+  'text-decoration-color', 'text-shadow', 'box-shadow', 'fill', 'stroke'
+]
+const modernColor = /\b(?:color|hwb|(?:ok)?(?:lab|lch))\([^()]*\)/gi
+
+function normalizeCaptureColors(sheet: HTMLElement) {
+  const doc = sheet.ownerDocument
+  const view = doc.defaultView
+  const sample = doc.createElement('canvas')
+  sample.width = 1
+  sample.height = 1
+  const context = sample.getContext('2d', { willReadFrequently: true })
+  if (!view || !context) return
+
+  const converted = new Map<string, string>()
+  for (const node of [sheet, ...sheet.querySelectorAll<HTMLElement | SVGElement>('*')]) {
+    const computed = view.getComputedStyle(node)
+    for (const property of captureColorProperties) {
+      const value = computed.getPropertyValue(property)
+      const compatible = value.replace(modernColor, color => {
+        const cached = converted.get(color)
+        if (cached !== undefined) return cached
+
+        // Sample into the browser's default sRGB canvas. The screenshot parser
+        // accepts rgba() but cannot read wide-gamut computed CSS colors.
+        context.clearRect(0, 0, 1, 1)
+        context.fillStyle = '#000'
+        context.fillStyle = color
+        context.fillRect(0, 0, 1, 1)
+        const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data
+        const rgba = 'rgba(' + [r, g, b, a / 255].join(',') + ')'
+        converted.set(color, rgba)
+        return rgba
+      })
+      if (compatible !== value) node.style.setProperty(property, compatible, 'important')
+    }
+  }
+}
+
+async function captureReportPage(html2canvas: typeof import('html2canvas').default, element: HTMLElement) {
+  const capture: { frame: Element | null } = { frame: null }
+  try {
+    return await html2canvas(element, {
+      scale: reportScale,
+      backgroundColor: '#fff',
+      logging: false,
+      windowWidth: 1024,
+      scrollX: 0,
+      scrollY: 0,
+      ignoreElements: node => Boolean(
+        node.closest('body') && !node.contains(element) && !element.contains(node)
+      ),
+      onclone: (doc, sheet) => {
+        capture.frame = doc.defaultView?.frameElement ?? null
+        const host = sheet.closest<HTMLElement>('[data-key-usage-report-host]')
+        if (host) host.style.left = '0'
+        // html2canvas parses both root backgrounds even when given an explicit backgroundColor.
+        doc.documentElement.style.setProperty('background', '#fff', 'important')
+        doc.body.style.setProperty('background', '#fff', 'important')
+        normalizeCaptureColors(sheet)
+      }
+    })
+  } finally {
+    // The library removes its iframe on success. Also remove it after a render error.
+    capture.frame?.remove()
+  }
+}
+
 function canvasPNG(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(blob => {
@@ -56,18 +126,7 @@ export async function exportAnalyticsReport(
   const images: ReportImage[] = []
   for (let index = 0; index < pageCount; index++) {
     const element = await renderPage(index)
-    const canvas = await html2canvas(element, {
-      scale: reportScale,
-      backgroundColor: '#ffffff',
-      logging: false,
-      windowWidth: 1024,
-      scrollX: 0,
-      scrollY: 0,
-      onclone: (_, clone) => {
-        const host = clone.closest<HTMLElement>('[data-key-usage-report-host]')
-        if (host) host.style.left = '0'
-      }
-    })
+    const canvas = await captureReportPage(html2canvas, element)
     try {
       if (pdf) {
         if (index > 0) pdf.addPage()

@@ -371,8 +371,11 @@ async function download(format: AnalyticsExportFormat) {
       return page
     })
     if (saved === 'archive') appStore.showInfo(t('apiKeyAnalytics.imageArchive'))
-  } catch {
-    if (!disposed) appStore.showError(t('apiKeyAnalytics.exportError'))
+  } catch (error) {
+    if (!disposed) {
+      console.error('Failed to export API key analytics report', error)
+      appStore.showError(t('apiKeyAnalytics.exportError'))
+    }
   } finally {
     exporting.value = undefined
   }
