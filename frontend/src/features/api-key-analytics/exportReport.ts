@@ -15,7 +15,7 @@ const captureColorProperties = [
 ]
 const modernColor = /\b(?:color|hwb|(?:ok)?(?:lab|lch))\([^()]*\)/gi
 
-function normalizeCaptureColors(sheet: HTMLElement) {
+function prepareCaptureStyles(sheet: HTMLElement) {
   const doc = sheet.ownerDocument
   const view = doc.defaultView
   const sample = doc.createElement('canvas')
@@ -29,6 +29,14 @@ function normalizeCaptureColors(sheet: HTMLElement) {
     const computed = view.getComputedStyle(node)
     for (const property of captureColorProperties) {
       const value = computed.getPropertyValue(property)
+      if (property === 'background-image' && value.includes('linear-gradient(')) {
+        const { width, height } = node.getBoundingClientRect()
+        if (width < 1 || height < 1) {
+          // html2canvas truncates fractional gradient tiles to integer canvas dimensions.
+          node.style.setProperty(property, 'none', 'important')
+          continue
+        }
+      }
       const compatible = value.replace(modernColor, color => {
         const cached = converted.get(color)
         if (cached !== undefined) return cached
@@ -69,7 +77,7 @@ async function captureReportPage(html2canvas: typeof import('html2canvas').defau
         // html2canvas parses both root backgrounds even when given an explicit backgroundColor.
         doc.documentElement.style.setProperty('background', '#fff', 'important')
         doc.body.style.setProperty('background', '#fff', 'important')
-        normalizeCaptureColors(sheet)
+        prepareCaptureStyles(sheet)
       }
     })
   } finally {

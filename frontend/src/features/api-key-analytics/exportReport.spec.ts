@@ -23,8 +23,10 @@ function report() {
 }
 
 describe('API key analytics report export', () => {
-  it('isolates the report and normalizes the cloned backgrounds and CSS colors before capture', async () => {
+  it('isolates the report and prepares cloned gradients and CSS colors before capture', async () => {
     const { host, sheet } = report()
+    const fill = sheet.appendChild(document.createElement('span'))
+    fill.style.backgroundImage = 'linear-gradient(red, blue)'
     const unrelated = document.body.appendChild(document.createElement('aside'))
     const sourceColor = document.documentElement.style.background
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
@@ -41,10 +43,13 @@ describe('API key analytics report export', () => {
       const clone = document.implementation.createHTMLDocument()
       const cloneHost = clone.body.appendChild(host.cloneNode(true)) as HTMLElement
       const cloneSheet = cloneHost.querySelector('article')!
+      const cloneFill = cloneSheet.querySelector('span')!
+      vi.spyOn(cloneSheet, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 720, 1020))
+      vi.spyOn(cloneFill, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0.07, 3))
       Object.defineProperty(clone, 'defaultView', { value: {
-        getComputedStyle: () => ({
+        getComputedStyle: (node: HTMLElement) => ({
           getPropertyValue: (property: string) => property === 'background-image'
-            ? 'linear-gradient(oklch(.6 .12 20), color(display-p3 .1 .2 .3))'
+            ? node.style.backgroundImage || 'linear-gradient(oklch(.6 .12 20), color(display-p3 .1 .2 .3))'
             : ''
         })
       } })
@@ -55,6 +60,9 @@ describe('API key analytics report export', () => {
       expect(clone.body.style.backgroundColor).toBe('rgb(255, 255, 255)')
       expect(cloneSheet.style.backgroundImage.replace(/\s/g, ''))
         .toBe('linear-gradient(rgba(16,32,48,1),rgba(16,32,48,1))')
+      expect(cloneFill.style.backgroundImage).toBe('none')
+      expect(cloneFill.style.getPropertyPriority('background-image')).toBe('important')
+      expect(fill.style.backgroundImage).toBe('linear-gradient(red, blue)')
       expect(document.documentElement.style.background).toBe(sourceColor)
       expect(host.style.left).toBe('')
 
