@@ -76,6 +76,7 @@ const { t } = useI18n()
   padding: 24px 26px;
   background: #fff;
   color: #14253b;
+  color-scheme: light;
   font: 14px/1.4 'Sora', 'Microsoft YaHei', sans-serif;
 }
 .report-header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 3px solid #137fa4; padding-bottom: 8px; }

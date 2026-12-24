@@ -14,6 +14,8 @@
 .key-usage-table td.numeric { white-space: nowrap; }
 .key-usage-table .usage-value { color: var(--usage-token, #075d79); font-weight: 650; }
 @media (max-width: 639px) {
-  .key-usage-table th, .key-usage-table td { padding: .54rem .37rem; }
+  .key-usage-table th, .key-usage-table td { padding: .54rem .32rem; }
+  .key-usage-table th:first-child { width: auto; }
+  .key-usage-table thead th { white-space: nowrap; font-size: .7rem; }
   .key-usage-table { font-size: .78rem; }
 }

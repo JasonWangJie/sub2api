@@ -32,7 +32,9 @@ const props = defineProps<{ share: UsageShare; dark?: boolean; report?: boolean 
 const { t, locale } = useI18n()
 const canvas = ref<HTMLCanvasElement>()
 const ringSize = 184
-const colors = ['#168a93', '#526bc7', '#d18b38', '#8f63ba', '#558642', '#c76773', '#317ba8', '#75899e']
+const lightColors = ['#168a93', '#526bc7', '#d18b38', '#8f63ba', '#558642', '#c76773', '#317ba8', '#75899e']
+const darkColors = ['#49d3bf', '#8da5ff', '#efb467', '#bd91e4', '#9dca71', '#ec8c9b', '#70bddd', '#829bb3']
+const colors = computed(() => props.dark ? darkColors : lightColors)
 const labels = computed(() => props.share.slices.map(slice => slice.name === undefined
   ? t('apiKeyAnalytics.otherCategories', { count: slice.otherCount })
   : slice.name || t('apiKeyAnalytics.blankPrefix')))
@@ -40,7 +42,7 @@ const values = computed(() => props.share.slices.map(slice => usageFraction(slic
 const canDraw = computed(() => values.value.some(value => value > 0) && values.value.every(value => value >= 0))
 
 function sliceColor(index: number) {
-  return props.share.slices[index].otherCount ? colors[colors.length - 1] : colors[index]
+  return props.share.slices[index].otherCount ? colors.value[7] : colors.value[index]
 }
 
 watchEffect(onCleanup => {
@@ -53,7 +55,7 @@ watchEffect(onCleanup => {
       datasets: [{
         data: values.value,
         backgroundColor: values.value.map((_, index) => sliceColor(index)),
-        borderColor: props.dark ? '#182438' : '#fff',
+        borderColor: props.dark ? '#142338' : '#fff',
         borderWidth: 2,
         hoverOffset: props.report ? 0 : 3
       }]
@@ -89,7 +91,9 @@ watchEffect(onCleanup => {
   padding: .9rem;
   border: 1px solid var(--usage-border, #dce6f0);
   border-radius: .7rem;
-  background: linear-gradient(148deg, var(--usage-surface, #fff) 42%, var(--usage-subtle, #eef5fa));
+  background:
+    radial-gradient(ellipse at 50% 26%, var(--usage-aura, transparent), transparent 63%),
+    linear-gradient(148deg, var(--usage-raised, #fff) 40%, var(--usage-subtle, #eef5fa));
 }
 .usage-share h3 { margin: 0; font-size: .9rem; font-weight: 700; }
 .usage-ring { position: relative; width: 184px; height: 184px; margin: .65rem auto .55rem; }
@@ -105,7 +109,7 @@ watchEffect(onCleanup => {
 }
 .usage-ring-center span { color: var(--usage-muted, #496581); font-size: .68rem; }
 .usage-ring-center strong { font: 700 clamp(.86rem, 1.45vw, 1.14rem) / 1.2 'Oxanium', 'Sora', sans-serif; overflow-wrap: anywhere; }
-.usage-share-legend { display: grid; gap: .34rem; margin: 0; padding: 0; list-style: none; }
+.usage-share-legend { display: grid; gap: .38rem; margin: 0; padding: .55rem 0 0; border-top: 1px solid var(--usage-border, #dce6f0); list-style: none; }
 .usage-share-legend li {
   display: grid;
   grid-template-columns: .5rem minmax(0, 1fr) auto;

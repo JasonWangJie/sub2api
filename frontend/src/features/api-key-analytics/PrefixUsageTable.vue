@@ -63,7 +63,8 @@ watch(() => props.groups, () => { expanded.value = null })
 <style scoped src="./keyUsageTable.css"></style>
 <style scoped>
 .expandable-row { cursor: pointer; }
-.expandable-row:hover, .expanded-row { background: var(--usage-subtle, #f1f6fb); }
+.expandable-row:hover { background: var(--usage-subtle, #f1f6fb); }
+.expanded-row { background: var(--usage-selection, #dcf1f1); }
 .prefix-toggle {
   display: inline-flex;
   align-items: start;
@@ -77,7 +78,8 @@ watch(() => props.groups, () => { expanded.value = null })
   padding: .25rem .5rem .55rem 1.15rem;
   background: var(--usage-subtle, #f1f6fb);
   border-bottom: 1px solid var(--usage-border, #dce6f0);
+  border-inline-start: 2px solid var(--usage-token, #075d79);
 }
-.prefix-members :deep(.key-usage-table) { background: var(--usage-surface, #fff); }
+.prefix-members :deep(.key-usage-table) { background: var(--usage-raised, #fff); }
 @media (prefers-reduced-motion: reduce) { .prefix-chevron { transition: none; } }
 </style>
