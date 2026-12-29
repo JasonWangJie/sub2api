@@ -44,13 +44,6 @@ const messages: Record<string, string> = {
 	'common.no': 'No',
 }
 
-const formatLocalDate = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     usage: {
@@ -401,6 +394,7 @@ describe('admin UsageView distribution metric toggles', () => {
   })
 
   it('keeps model and group metric toggles independent without refetching chart data', async () => {
+    vi.setSystemTime(new Date(2026, 11, 29, 12))
     const wrapper = mount(UsageView, {
       global: {
         stubs: {
@@ -413,7 +407,6 @@ describe('admin UsageView distribution metric toggles', () => {
           UserBalanceHistoryModal: true,
           Pagination: true,
           Select: true,
-          DateRangePicker: true,
           Icon: true,
           TokenUsageTrend: true,
           ModelDistributionChart: ModelDistributionChartStub,
@@ -427,11 +420,12 @@ describe('admin UsageView distribution metric toggles', () => {
     await flushPromises()
 
     expect(getSnapshotV2).toHaveBeenCalledTimes(1)
-    const now = new Date()
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+    const todayRange = { start_date: '2026-12-29', end_date: '2026-12-29' }
+    expect(wrapper.get('.date-picker-trigger').text()).toBe('dates.today')
+    expect(list).toHaveBeenCalledWith(expect.objectContaining(todayRange), expect.anything())
+    expect(getStats).toHaveBeenCalledWith(expect.objectContaining(todayRange))
     expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
-      start_date: formatLocalDate(yesterday),
-      end_date: formatLocalDate(now),
+      ...todayRange,
       granularity: 'hour'
     }))
 
