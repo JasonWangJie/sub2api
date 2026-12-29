@@ -19,6 +19,8 @@ func normalizeAccountTestMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case AccountTestModeCompact:
 		return AccountTestModeCompact
+	case AccountTestModeReasoning:
+		return AccountTestModeReasoning
 	default:
 		return AccountTestModeDefault
 	}

@@ -603,8 +603,14 @@ export async function setSchedulable(id: number, schedulable: boolean): Promise<
  * @param id - Account ID
  * @returns List of available models for this account
  */
-export async function getAvailableModels(id: number): Promise<ClaudeModel[]> {
-  const { data } = await apiClient.get<ClaudeModel[]>(`/admin/accounts/${id}/models`)
+export async function getAvailableModels(
+  id: number,
+  options?: { mode: 'reasoning'; modelId?: string; signal?: AbortSignal }
+): Promise<ClaudeModel[]> {
+  const url = `/admin/accounts/${id}/models`
+  const { data } = options
+    ? await apiClient.get<ClaudeModel[]>(url, { params: { mode: options.mode, model_id: options.modelId }, signal: options.signal })
+    : await apiClient.get<ClaudeModel[]>(url)
   return data
 }
 

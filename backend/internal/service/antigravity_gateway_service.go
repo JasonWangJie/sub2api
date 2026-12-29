@@ -436,36 +436,57 @@ func (s *AntigravityGatewayService) TestConnection(ctx context.Context, account 
 
 // TestConnectionWithPrompt 测试 Antigravity 账号连接，支持为图片生成模型指定测试提示词。
 func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context, account *Account, modelID string, prompt string) (*TestConnectionResult, error) {
+	resp, mappedModel, err := s.requestConnectionTest(ctx, account, modelID, prompt, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
 
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, s.upstreamErrorBodyReadLimit()))
+	if err != nil {
+		return nil, fmt.Errorf("读取响应失败: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("API 返回 %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	text, images := extractContentFromSSEResponse(respBody)
+	return &TestConnectionResult{Text: text, Images: images, MappedModel: mappedModel}, nil
+}
+
+func (s *AntigravityGatewayService) requestConnectionTest(ctx context.Context, account *Account, modelID, prompt string, test *accountReasoningTest) (*http.Response, string, error) {
 	// 获取 token
 	if s.tokenProvider == nil {
-		return nil, errors.New("antigravity token provider not configured")
+		return nil, "", errors.New("antigravity token provider not configured")
 	}
 	accessToken, err := s.tokenProvider.GetAccessToken(ctx, account)
 	if err != nil {
-		return nil, fmt.Errorf("获取 access_token 失败: %w", err)
+		return nil, "", fmt.Errorf("获取 access_token 失败: %w", err)
 	}
 
 	projectID, err := resolveAntigravityProjectID(account)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	// 模型映射
 	mappedModel := s.getMappedModel(account, modelID)
 	if mappedModel == "" {
-		return nil, fmt.Errorf("model %s not in whitelist", modelID)
+		return nil, "", fmt.Errorf("model %s not in whitelist", modelID)
+	}
+	if test != nil && isNonTextTestModel(mappedModel) {
+		return nil, "", errors.New("the selected model does not support text answers")
 	}
 
 	// 构建请求体
 	var requestBody []byte
 	if shouldUseAntigravityGeminiTestRequest(modelID, mappedModel) {
-		requestBody, err = s.buildGeminiTestRequestWithPrompt(projectID, mappedModel, prompt)
+		requestBody, err = s.buildGeminiTestRequestWithPrompt(projectID, mappedModel, prompt, test)
 	} else {
-		requestBody, err = s.buildClaudeTestRequest(projectID, mappedModel, prompt)
+		requestBody, err = s.buildClaudeTestRequest(projectID, mappedModel, prompt, test)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("构建请求失败: %w", err)
+		return nil, "", fmt.Errorf("构建请求失败: %w", err)
 	}
 
 	// 代理 URL
@@ -497,27 +518,15 @@ func (s *AntigravityGatewayService) TestConnectionWithPrompt(ctx context.Context
 		// AccountSwitchError → 测试时不切换账号，返回友好提示
 		var switchErr *AntigravityAccountSwitchError
 		if errors.As(err, &switchErr) {
-			return nil, fmt.Errorf("该账号模型 %s 当前限流中，请稍后重试", switchErr.RateLimitedModel)
+			return nil, "", fmt.Errorf("该账号模型 %s 当前限流中，请稍后重试", switchErr.RateLimitedModel)
 		}
-		return nil, err
+		return nil, "", err
 	}
 
 	if result == nil || result.resp == nil {
-		return nil, errors.New("upstream returned empty response")
+		return nil, "", errors.New("upstream returned empty response")
 	}
-	defer func() { _ = result.resp.Body.Close() }()
-
-	respBody, err := io.ReadAll(io.LimitReader(result.resp.Body, s.upstreamErrorBodyReadLimit()))
-	if err != nil {
-		return nil, fmt.Errorf("读取响应失败: %w", err)
-	}
-
-	if result.resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API 返回 %d: %s", result.resp.StatusCode, string(respBody))
-	}
-
-	text, images := extractContentFromSSEResponse(respBody)
-	return &TestConnectionResult{Text: text, Images: images, MappedModel: mappedModel}, nil
+	return result.resp, mappedModel, nil
 }
 
 // testConnectionHandleError 是 TestConnection 使用的轻量 handleError 回调。
@@ -535,7 +544,7 @@ func testConnectionHandleError(
 
 // buildGeminiTestRequestWithPrompt 构建 Gemini 格式测试请求
 // 文本模型使用最小 token 消耗：输入 "." + maxOutputTokens: 1；图片模型使用图片生成配置
-func (s *AntigravityGatewayService) buildGeminiTestRequestWithPrompt(projectID, model, prompt string) ([]byte, error) {
+func (s *AntigravityGatewayService) buildGeminiTestRequestWithPrompt(projectID, model, prompt string, tests ...*accountReasoningTest) ([]byte, error) {
 	if isImageGenerationModel(model) {
 		imagePrompt := strings.TrimSpace(prompt)
 		if imagePrompt == "" {
@@ -590,13 +599,25 @@ func (s *AntigravityGatewayService) buildGeminiTestRequestWithPrompt(projectID, 
 			},
 		},
 	}
+	var effort string
+	if len(tests) > 0 && tests[0] != nil {
+		effort = tests[0].effort
+		maxTokens := reasoningTestMaxTokens
+		if geminiThinkingParamForModel(model) == geminiThinkingParamBudget {
+			budget, _ := geminiThinkingBudgetFor(model, claudeThinkingIntent{tier: effort})
+			maxTokens += budget
+		}
+		payload["generationConfig"] = map[string]any{"maxOutputTokens": maxTokens}
+		delete(payload, "toolConfig")
+	}
 	payloadBytes, _ := json.Marshal(payload)
+	payloadBytes = applyAccountGeminiEffort(payloadBytes, model, effort)
 	return s.wrapV1InternalRequest(projectID, model, payloadBytes)
 }
 
 // buildClaudeTestRequest 构建 Claude 格式测试请求并转换为 Gemini 格式
 // 与其他平台一致：发送管理员输入的提示词（默认 "hi"），留出足够的输出 token 以便模型回答。
-func (s *AntigravityGatewayService) buildClaudeTestRequest(projectID, mappedModel, prompt string) ([]byte, error) {
+func (s *AntigravityGatewayService) buildClaudeTestRequest(projectID, mappedModel, prompt string, tests ...*accountReasoningTest) ([]byte, error) {
 	content, err := json.Marshal(antigravityTestPrompt(prompt))
 	if err != nil {
 		return nil, err
@@ -611,6 +632,13 @@ func (s *AntigravityGatewayService) buildClaudeTestRequest(projectID, mappedMode
 		},
 		MaxTokens: antigravityTestMaxOutputTokens,
 		Stream:    false,
+	}
+	if len(tests) > 0 && tests[0] != nil {
+		claudeReq.MaxTokens = reasoningTestMaxTokens
+		claudeReq.Thinking = antigravityAccountTestThinking(tests[0].effort)
+		if claudeReq.Thinking != nil {
+			claudeReq.MaxTokens += claudeReq.Thinking.BudgetTokens
+		}
 	}
 	return antigravity.TransformClaudeToGemini(claudeReq, projectID, mappedModel)
 }

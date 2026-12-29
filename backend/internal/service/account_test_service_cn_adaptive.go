@@ -164,7 +164,7 @@ func (s *AccountTestService) processCNProviderAdaptiveAnthropicStream(c *gin.Con
 func (s *AccountTestService) testCNProviderAdaptiveResponsesConnection(c *gin.Context, account *Account, testModelID string, authToken string) error {
 	ctx := c.Request.Context()
 	rawBaseURL := account.GetOpenAIBaseURL()
-	if account.IsAdaptiveAPIProtocol() {
+	if account.IsAdaptiveAPIProtocol() || (getAccountReasoningTest(c) != nil && strings.TrimSpace(account.GetCredential("base_url")) == "") {
 		rawBaseURL = account.GetCNProtocolBaseURL(APIProtocolResponses)
 	}
 	baseURL, err := s.validateUpstreamBaseURL(rawBaseURL)
@@ -173,10 +173,13 @@ func (s *AccountTestService) testCNProviderAdaptiveResponsesConnection(c *gin.Co
 	}
 	apiURL := buildOpenAIResponsesURLForPlatform(account.Platform, baseURL)
 
-	payload := createOpenAITestPayload(testModelID, false)
+	payload := createOpenAITestPayload(testModelID, false, accountReasoningPrompt(c))
 	// DeepSeek / Kimi / Ollama Cloud native Responses endpoints are stateless and
 	// do not need the OpenAI probe's synthetic instructions.
 	delete(payload, "instructions")
+	if effort := accountReasoningEffort(c); effort != "" {
+		payload["reasoning"] = map[string]any{"effort": effort}
+	}
 	payloadBytes, _ := json.Marshal(payload)
 	payloadBytes, payloadErr := normalizeDeepSeekResponsesRequestBody(account, payloadBytes)
 	if payloadErr != nil {
@@ -262,10 +265,11 @@ func (s *AccountTestService) testCNProviderAnthropicConnection(c *gin.Context, a
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.Flush()
 
-	payload, err := createTestPayload(testModelID)
+	payload, err := createTestPayload(testModelID, accountReasoningPrompt(c))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create Anthropic test payload")
 	}
+	applyAccountClaudeEffort(payload, testModelID, accountReasoningEffort(c))
 	payloadBytes, _ := json.Marshal(payload)
 
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})

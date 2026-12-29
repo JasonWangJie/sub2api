@@ -38,13 +38,44 @@ func setupAvailableModelsRouter(adminSvc service.AdminService) *gin.Engine {
 	return router
 }
 
+func TestAccountHandlerReasoningModelsUseMappedTextCapabilities(t *testing.T) {
+	svc := &availableModelsAdminService{
+		stubAdminService: newStubAdminService(),
+		account: service.Account{
+			ID:       41,
+			Platform: service.PlatformOpenAI,
+			Type:     service.AccountTypeAPIKey,
+			Credentials: map[string]any{"model_mapping": map[string]any{
+				"public-text": "gpt-5.4", "public-image": "gpt-image-2",
+			}},
+		},
+	}
+	router := setupAvailableModelsRouter(svc)
+	for _, query := range []string{"?mode=reasoning", "?mode=reasoning&model_id=public-text"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/41/models"+query, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var result struct{ Data []accountReasoningTestModel }
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+		require.Len(t, result.Data, 1)
+		require.Equal(t, "public-text", result.Data[0].ID)
+		require.Contains(t, result.Data[0].SupportedReasoningLevels, "high")
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/41/models", nil))
+	require.Contains(t, rec.Body.String(), "public-image")
+	require.NotContains(t, rec.Body.String(), "supported_reasoning_levels")
+}
+
 type syncUpstreamHTTPUpstream struct {
 	resp      *http.Response
 	responses []*http.Response
 	err       error
+	requests  []*http.Request
 }
 
 func (u *syncUpstreamHTTPUpstream) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+	u.requests = append(u.requests, req)
 	if u.err != nil {
 		return nil, u.err
 	}
