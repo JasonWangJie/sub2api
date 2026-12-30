@@ -473,7 +473,7 @@
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
-    <AccountReasoningTestModal :account="reasoningAcc" @close="reasoningAcc = null" />
+    <AccountReasoningTestModal :account="reasoningAcc" @close="reasoningAcc = null" @schedule-updated="updateReasoningTestPause" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
     <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @reasoning-test="reasoningAcc = $event" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
@@ -1502,6 +1502,7 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
     current.current_window_cost !== next.current_window_cost ||
     current.active_sessions !== next.active_sessions ||
     current.schedulable !== next.schedulable ||
+    current.reasoning_test_paused !== next.reasoning_test_paused ||
     current.status !== next.status ||
     current.rate_limit_reset_at !== next.rate_limit_reset_at ||
     current.overload_until !== next.overload_until ||
@@ -2060,6 +2061,12 @@ const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => 
   const idSet = new Set(accountIds)
   accounts.value = accounts.value.map((account) => (idSet.has(account.id) ? { ...account, schedulable } : account))
 }
+
+const updateReasoningTestPause = (id: number, paused: boolean) => {
+  accounts.value = accounts.value.map((account) => account.id === id && Boolean(account.reasoning_test_paused) !== paused
+    ? { ...account, reasoning_test_paused: paused }
+    : account)
+}
 const normalizeBulkSchedulableResult = (
   result: {
     success?: number
@@ -2259,13 +2266,13 @@ const accountMatchesCurrentFilters = (account: Account) => {
     const isTempUnschedulable = Number.isFinite(tempUnschedUntil) && tempUnschedUntil > now
 
     if (filters.status === 'active') {
-      if (account.status !== 'active' || isRateLimited || isTempUnschedulable || !account.schedulable) return false
+      if (account.status !== 'active' || isRateLimited || isTempUnschedulable || !account.schedulable || account.reasoning_test_paused) return false
     } else if (filters.status === 'rate_limited') {
       if (account.status !== 'active' || !isRateLimited || isTempUnschedulable) return false
     } else if (filters.status === 'temp_unschedulable') {
       if (account.status !== 'active' || !isTempUnschedulable) return false
     } else if (filters.status === 'unschedulable') {
-      if (account.status !== 'active' || account.schedulable || isRateLimited || isTempUnschedulable) return false
+      if (account.status !== 'active' || (account.schedulable && !account.reasoning_test_paused) || isRateLimited || isTempUnschedulable) return false
     } else if (account.status !== filters.status) {
       return false
     }

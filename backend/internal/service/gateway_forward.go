@@ -68,7 +68,7 @@ func (s *GatewayService) rotatedClaudeAccessToken(ctx context.Context, account *
 		return ""
 	}
 	if latest == nil || latest.Platform != PlatformAnthropic || !latest.IsOAuth() ||
-		latest.Status != StatusActive || !latest.Schedulable {
+		latest.Status != StatusActive || !latest.Schedulable || latest.ReasoningTestPaused {
 		return ""
 	}
 	token := strings.TrimSpace(latest.GetCredential("access_token"))

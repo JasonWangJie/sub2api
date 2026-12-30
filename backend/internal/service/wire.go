@@ -687,6 +687,7 @@ func ProvideScheduledTestService(
 func ProvideScheduledTestRunnerService(
 	planRepo ScheduledTestPlanRepository,
 	scheduledSvc *ScheduledTestService,
+	reasoningSvc *ScheduledReasoningTestService,
 	accountTestSvc *AccountTestService,
 	rateLimitSvc *RateLimitService,
 	lockCache LeaderLockCache,
@@ -695,6 +696,7 @@ func ProvideScheduledTestRunnerService(
 ) *ScheduledTestRunnerService {
 	svc := NewScheduledTestRunnerService(planRepo, scheduledSvc, accountTestSvc, rateLimitSvc, cfg)
 	svc.SetLeaderLock(lockCache, db)
+	svc.reasoningSvc = reasoningSvc
 	svc.Start()
 	return svc
 }
@@ -1045,6 +1047,7 @@ var ProviderSet = wire.NewSet(
 	ProvideIdempotencyCoordinator,
 	ProvideSystemOperationLockService,
 	ProvideIdempotencyCleanupService,
+	NewScheduledReasoningTestService,
 	ProvideScheduledTestService,
 	ProvideScheduledTestRunnerService,
 	NewGroupCapacityService,

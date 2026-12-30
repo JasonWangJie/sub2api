@@ -279,6 +279,20 @@ func (_c *AccountCreate) SetNillableSchedulable(v *bool) *AccountCreate {
 	return _c
 }
 
+// SetReasoningTestPaused sets the "reasoning_test_paused" field.
+func (_c *AccountCreate) SetReasoningTestPaused(v bool) *AccountCreate {
+	_c.mutation.SetReasoningTestPaused(v)
+	return _c
+}
+
+// SetNillableReasoningTestPaused sets the "reasoning_test_paused" field if the given value is not nil.
+func (_c *AccountCreate) SetNillableReasoningTestPaused(v *bool) *AccountCreate {
+	if v != nil {
+		_c.SetReasoningTestPaused(*v)
+	}
+	return _c
+}
+
 // SetRateLimitedAt sets the "rate_limited_at" field.
 func (_c *AccountCreate) SetRateLimitedAt(v time.Time) *AccountCreate {
 	_c.mutation.SetRateLimitedAt(v)
@@ -577,6 +591,10 @@ func (_c *AccountCreate) defaults() error {
 		v := account.DefaultSchedulable
 		_c.mutation.SetSchedulable(v)
 	}
+	if _, ok := _c.mutation.ReasoningTestPaused(); !ok {
+		v := account.DefaultReasoningTestPaused
+		_c.mutation.SetReasoningTestPaused(v)
+	}
 	if _, ok := _c.mutation.QuotaDimension(); !ok {
 		v := account.DefaultQuotaDimension
 		_c.mutation.SetQuotaDimension(v)
@@ -644,6 +662,9 @@ func (_c *AccountCreate) check() error {
 	}
 	if _, ok := _c.mutation.Schedulable(); !ok {
 		return &ValidationError{Name: "schedulable", err: errors.New(`ent: missing required field "Account.schedulable"`)}
+	}
+	if _, ok := _c.mutation.ReasoningTestPaused(); !ok {
+		return &ValidationError{Name: "reasoning_test_paused", err: errors.New(`ent: missing required field "Account.reasoning_test_paused"`)}
 	}
 	if v, ok := _c.mutation.SessionWindowStatus(); ok {
 		if err := account.SessionWindowStatusValidator(v); err != nil {
@@ -764,6 +785,10 @@ func (_c *AccountCreate) createSpec() (*Account, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Schedulable(); ok {
 		_spec.SetField(account.FieldSchedulable, field.TypeBool, value)
 		_node.Schedulable = value
+	}
+	if value, ok := _c.mutation.ReasoningTestPaused(); ok {
+		_spec.SetField(account.FieldReasoningTestPaused, field.TypeBool, value)
+		_node.ReasoningTestPaused = value
 	}
 	if value, ok := _c.mutation.RateLimitedAt(); ok {
 		_spec.SetField(account.FieldRateLimitedAt, field.TypeTime, value)
@@ -1254,6 +1279,18 @@ func (u *AccountUpsert) SetSchedulable(v bool) *AccountUpsert {
 // UpdateSchedulable sets the "schedulable" field to the value that was provided on create.
 func (u *AccountUpsert) UpdateSchedulable() *AccountUpsert {
 	u.SetExcluded(account.FieldSchedulable)
+	return u
+}
+
+// SetReasoningTestPaused sets the "reasoning_test_paused" field.
+func (u *AccountUpsert) SetReasoningTestPaused(v bool) *AccountUpsert {
+	u.Set(account.FieldReasoningTestPaused, v)
+	return u
+}
+
+// UpdateReasoningTestPaused sets the "reasoning_test_paused" field to the value that was provided on create.
+func (u *AccountUpsert) UpdateReasoningTestPaused() *AccountUpsert {
+	u.SetExcluded(account.FieldReasoningTestPaused)
 	return u
 }
 
@@ -1844,6 +1881,20 @@ func (u *AccountUpsertOne) SetSchedulable(v bool) *AccountUpsertOne {
 func (u *AccountUpsertOne) UpdateSchedulable() *AccountUpsertOne {
 	return u.Update(func(s *AccountUpsert) {
 		s.UpdateSchedulable()
+	})
+}
+
+// SetReasoningTestPaused sets the "reasoning_test_paused" field.
+func (u *AccountUpsertOne) SetReasoningTestPaused(v bool) *AccountUpsertOne {
+	return u.Update(func(s *AccountUpsert) {
+		s.SetReasoningTestPaused(v)
+	})
+}
+
+// UpdateReasoningTestPaused sets the "reasoning_test_paused" field to the value that was provided on create.
+func (u *AccountUpsertOne) UpdateReasoningTestPaused() *AccountUpsertOne {
+	return u.Update(func(s *AccountUpsert) {
+		s.UpdateReasoningTestPaused()
 	})
 }
 
@@ -2629,6 +2680,20 @@ func (u *AccountUpsertBulk) SetSchedulable(v bool) *AccountUpsertBulk {
 func (u *AccountUpsertBulk) UpdateSchedulable() *AccountUpsertBulk {
 	return u.Update(func(s *AccountUpsert) {
 		s.UpdateSchedulable()
+	})
+}
+
+// SetReasoningTestPaused sets the "reasoning_test_paused" field.
+func (u *AccountUpsertBulk) SetReasoningTestPaused(v bool) *AccountUpsertBulk {
+	return u.Update(func(s *AccountUpsert) {
+		s.SetReasoningTestPaused(v)
+	})
+}
+
+// UpdateReasoningTestPaused sets the "reasoning_test_paused" field to the value that was provided on create.
+func (u *AccountUpsertBulk) UpdateReasoningTestPaused() *AccountUpsertBulk {
+	return u.Update(func(s *AccountUpsert) {
+		s.UpdateReasoningTestPaused()
 	})
 }
 

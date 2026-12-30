@@ -1,5 +1,8 @@
 <template>
   <div class="flex items-center gap-2">
+    <span v-if="account.reasoning_test_paused" class="badge badge-warning text-xs">
+      {{ t('admin.accounts.reasoningTest.pausedBySchedule') }}
+    </span>
     <!-- Rate Limit Display (429) - Two-line layout -->
     <div v-if="!hasError && isRateLimited" class="flex flex-col items-center gap-1">
       <span class="badge text-xs badge-warning">{{ t('admin.accounts.status.rateLimited') }}</span>

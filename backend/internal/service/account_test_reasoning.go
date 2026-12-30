@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -134,25 +133,26 @@ func (s *AccountTestService) testAccountReasoning(c *gin.Context, account *Accou
 	if opts.ImageDataURL != "" || opts.AudioDataURL != "" {
 		return s.sendErrorAndEnd(c, "Reasoning tests accept text only")
 	}
-	if err := AccountReasoningModelError(account, modelID); err != nil {
+	effort, err := validateAccountReasoningSettings(account, modelID, strings.TrimSpace(opts.ReasoningEffort))
+	if err != nil {
+		if run := scheduledCandyRun(c); run != nil {
+			run.Reason = "model_or_effort_unavailable"
+		}
 		return s.sendErrorAndEnd(c, err.Error())
-	}
-
-	effort := normalizeEffortToken(opts.ReasoningEffort)
-	if strings.TrimSpace(opts.ReasoningEffort) != "" &&
-		!slices.Contains(AccountReasoningEfforts(account, modelID, account.GetUpstreamModelMetadataSnapshot()), effort) {
-		return s.sendErrorAndEnd(c, fmt.Sprintf("Reasoning effort %q is unavailable for model %q", opts.ReasoningEffort, modelID))
 	}
 	test := &accountReasoningTest{prompt: prompt, effort: effort}
 	c.Set(accountReasoningTestKey, test)
 	c.Set(accountTestSuppressCompletionContextKey, true)
-	err := s.runAccountReasoning(c, account, modelID, prompt)
+	err = s.runAccountReasoning(c, account, modelID, prompt)
 	c.Set(accountTestSuppressCompletionContextKey, false)
 	if err != nil {
 		return err
 	}
 	if err := c.Request.Context().Err(); err != nil {
 		return err
+	}
+	if scheduledCandyRun(c) != nil {
+		return nil
 	}
 	if !test.hasText {
 		return s.sendErrorAndEnd(c, "The model returned no text answer")

@@ -48,7 +48,8 @@ type Account struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 
-	Schedulable bool
+	Schedulable         bool
+	ReasoningTestPaused bool
 
 	RateLimitedAt    *time.Time
 	RateLimitResetAt *time.Time
@@ -210,7 +211,7 @@ func (a *Account) EffectiveLoadFactor() int {
 }
 
 func (a *Account) IsSchedulable() bool {
-	if !a.IsActive() || !a.Schedulable {
+	if !a.IsActive() || !a.Schedulable || a.ReasoningTestPaused {
 		return false
 	}
 	now := time.Now()

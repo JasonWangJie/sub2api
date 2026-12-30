@@ -217,6 +217,7 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 
 	// 执行请求（按配置对上游 JSON 请求体做 gzip 压缩）
 	client := s.httpClientForUpstreamRequest(entry.client, req)
+	client = httpClientForSingleAccountTest(client, req)
 	client = s.httpClientWithGzip(client)
 	client = httpClientWithGrokAccessDeniedFallback(client)
 	resp, err := doUpstreamRequest(client, req, s.upstreamDrainTimeout())
@@ -279,6 +280,7 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 	}
 
 	client := s.httpClientForUpstreamRequest(entry.client, req)
+	client = httpClientForSingleAccountTest(client, req)
 	client = s.httpClientWithGzip(client)
 	client = httpClientWithGrokAccessDeniedFallback(client)
 	resp, err := doUpstreamRequest(client, req, s.upstreamDrainTimeout())
@@ -404,7 +406,38 @@ func httpClientWithGrokAccessDeniedFallback(client *http.Client) *http.Client {
 	return &clone
 }
 
+// singleAccountTestTransport runs below request compression so the final POST
+// body cannot be replayed by the underlying connection transport.
+type singleAccountTestTransport struct{ base http.RoundTripper }
+
+func httpClientForSingleAccountTest(client *http.Client, req *http.Request) *http.Client {
+	if !service.AccountTestSingleAttempt(req.Context()) {
+		return client
+	}
+	clone := *client
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	clone.Transport = singleAccountTestTransport{base: base}
+	return &clone
+}
+
+func (t singleAccountTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	once := req.Clone(req.Context())
+	once.GetBody = nil
+	for key := range once.Header {
+		if strings.EqualFold(key, "Idempotency-Key") || strings.EqualFold(key, "X-Idempotency-Key") {
+			delete(once.Header, key)
+		}
+	}
+	return t.base.RoundTrip(once)
+}
+
 func (t *grokAccessDeniedFallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if service.AccountTestSingleAttempt(req.Context()) {
+		return t.base.RoundTrip(req)
+	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || !isGrokCLIAccessDeniedFallbackCandidate(req, resp) {
 		return resp, err

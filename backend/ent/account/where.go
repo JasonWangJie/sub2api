@@ -150,6 +150,11 @@ func Schedulable(v bool) predicate.Account {
 	return predicate.Account(sql.FieldEQ(FieldSchedulable, v))
 }
 
+// ReasoningTestPaused applies equality check predicate on the "reasoning_test_paused" field. It's identical to ReasoningTestPausedEQ.
+func ReasoningTestPaused(v bool) predicate.Account {
+	return predicate.Account(sql.FieldEQ(FieldReasoningTestPaused, v))
+}
+
 // RateLimitedAt applies equality check predicate on the "rate_limited_at" field. It's identical to RateLimitedAtEQ.
 func RateLimitedAt(v time.Time) predicate.Account {
 	return predicate.Account(sql.FieldEQ(FieldRateLimitedAt, v))
@@ -1103,6 +1108,16 @@ func SchedulableEQ(v bool) predicate.Account {
 // SchedulableNEQ applies the NEQ predicate on the "schedulable" field.
 func SchedulableNEQ(v bool) predicate.Account {
 	return predicate.Account(sql.FieldNEQ(FieldSchedulable, v))
+}
+
+// ReasoningTestPausedEQ applies the EQ predicate on the "reasoning_test_paused" field.
+func ReasoningTestPausedEQ(v bool) predicate.Account {
+	return predicate.Account(sql.FieldEQ(FieldReasoningTestPaused, v))
+}
+
+// ReasoningTestPausedNEQ applies the NEQ predicate on the "reasoning_test_paused" field.
+func ReasoningTestPausedNEQ(v bool) predicate.Account {
+	return predicate.Account(sql.FieldNEQ(FieldReasoningTestPaused, v))
 }
 
 // RateLimitedAtEQ applies the EQ predicate on the "rate_limited_at" field.

@@ -718,6 +718,10 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if run := scheduledCandyRun(c); run != nil && resp.StatusCode != http.StatusOK {
+		candyHTTPError(run, resp.StatusCode)
+		return nil
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -791,6 +795,10 @@ func (s *AccountTestService) testClaudeVertexServiceAccountConnection(c *gin.Con
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if run := scheduledCandyRun(c); run != nil && resp.StatusCode != http.StatusOK {
+		candyHTTPError(run, resp.StatusCode)
+		return nil
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -886,6 +894,15 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if run := scheduledCandyRun(c); run != nil && resp.StatusCode != http.StatusOK {
+		candyHTTPError(run, resp.StatusCode)
+		return nil
+	}
+
+	if run := scheduledCandyRun(c); run != nil && resp.StatusCode == http.StatusOK {
+		classifyCandyBedrock(run, resp.Body)
+		return nil
+	}
 
 	body, _ := io.ReadAll(resp.Body)
 
@@ -1109,8 +1126,12 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if run := scheduledCandyRun(c); run != nil && resp.StatusCode != http.StatusOK {
+		candyHTTPError(run, resp.StatusCode)
+		return nil
+	}
 
-	if isOAuth && s.accountRepo != nil {
+	if isOAuth && s.accountRepo != nil && !AccountTestSingleAttempt(ctx) {
 		if updates, err := extractOpenAICodexProbeUpdates(resp); err == nil && len(updates) > 0 {
 			_ = s.accountRepo.UpdateExtra(ctx, account.ID, updates)
 			mergeAccountExtra(account, updates)
@@ -1257,6 +1278,9 @@ func (s *AccountTestService) grokTestAccessToken(ctx context.Context, account *A
 	case AccountTypeOAuth:
 		if s.grokTokenProvider == nil {
 			return "", fmt.Errorf("grok token provider not configured")
+		}
+		if AccountTestSingleAttempt(ctx) {
+			return scheduledAccountAccessToken(account)
 		}
 		// Manual tests skip production scheduling eligibility so paused/rate-limited
 		// accounts can still be probed by admins (same as Codex/OpenAI tests).
@@ -1433,8 +1457,14 @@ func (s *AccountTestService) testGrokResponsesConnection(c *gin.Context, ctx con
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Grok Responses API request failed: %s", err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if run := scheduledCandyRun(c); run != nil && resp.StatusCode != http.StatusOK {
+		candyHTTPError(run, resp.StatusCode)
+		return nil
+	}
 
-	s.observeGrokTestResponse(withGrokTeamRateLimitModel(ctx, testModelID), account, resp)
+	if !AccountTestSingleAttempt(ctx) {
+		s.observeGrokTestResponse(withGrokTeamRateLimitModel(ctx, testModelID), account, resp)
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -2327,6 +2357,10 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Chat Completions API (/v1/chat/completions) request failed: %s", err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if run := scheduledCandyRun(c); run != nil && resp.StatusCode != http.StatusOK {
+		candyHTTPError(run, resp.StatusCode)
+		return nil
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -2619,6 +2653,10 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if run := scheduledCandyRun(c); run != nil && resp.StatusCode != http.StatusOK {
+		candyHTTPError(run, resp.StatusCode)
+		return nil
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -2665,10 +2703,17 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 
 	if test := getAccountReasoningTest(c); test != nil {
 		resp, mappedModel, err := s.antigravityGatewayService.requestConnectionTest(ctx, account, testModelID, prompt, test)
+		if run := scheduledCandyRun(c); run != nil {
+			run.UpstreamModel = mappedModel
+		}
 		if err != nil {
 			return s.sendErrorAndEnd(c, err.Error())
 		}
 		defer func() { _ = resp.Body.Close() }()
+		if run := scheduledCandyRun(c); run != nil && resp.StatusCode != http.StatusOK {
+			candyHTTPError(run, resp.StatusCode)
+			return nil
+		}
 		if resp.StatusCode >= 400 {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, s.antigravityGatewayService.upstreamErrorBodyReadLimit()))
 			return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
@@ -2749,7 +2794,7 @@ func (s *AccountTestService) buildGeminiOAuthRequest(ctx context.Context, accoun
 	}
 
 	// Get access token (auto-refreshes if needed)
-	accessToken, err := s.geminiTokenProvider.GetAccessToken(ctx, account)
+	accessToken, err := s.geminiAccountTestAccessToken(ctx, account)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get access token: %w", err)
 	}
@@ -2886,6 +2931,10 @@ func createGeminiTestPayload(modelID string, prompt string) []byte {
 
 // processGeminiStream processes SSE stream from Gemini API
 func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader) error {
+	if run := scheduledCandyRun(c); run != nil {
+		classifyCandyStream(run, body, "gemini")
+		return nil
+	}
 	reader := bufio.NewReader(body)
 	reasoning := getAccountReasoningTest(c) != nil
 
@@ -3028,6 +3077,10 @@ func createOpenAIChatCompletionsTestPayload(modelID string, prompt string) map[s
 
 // processClaudeStream processes the SSE stream from Claude API
 func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader) error {
+	if run := scheduledCandyRun(c); run != nil {
+		classifyCandyStream(run, body, "claude")
+		return nil
+	}
 	reader := bufio.NewReader(body)
 	reasoning := getAccountReasoningTest(c) != nil
 
@@ -3101,6 +3154,10 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 // processOpenAIChatCompletionsStream processes SSE chunks from the
 // OpenAI-compatible Chat Completions API.
 func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, body io.Reader) error {
+	if run := scheduledCandyRun(c); run != nil {
+		classifyCandyStream(run, body, "chat")
+		return nil
+	}
 	reader := bufio.NewReader(body)
 	reasoning := getAccountReasoningTest(c) != nil
 	seenJSON := false
@@ -3187,6 +3244,10 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 
 // processOpenAIStream processes the SSE stream from OpenAI Responses API
 func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader) error {
+	if run := scheduledCandyRun(c); run != nil {
+		classifyCandyStream(run, body, "responses")
+		return nil
+	}
 	reader := bufio.NewReader(body)
 	seenText := false
 	var doneText, itemText strings.Builder
@@ -3538,6 +3599,12 @@ func (s *AccountTestService) testOpenAIImageOAuth(c *gin.Context, ctx context.Co
 }
 
 func (s *AccountTestService) sendEvent(c *gin.Context, event TestEvent) {
+	if run := scheduledCandyRun(c); run != nil {
+		if event.Type == "test_start" {
+			run.UpstreamModel = event.Model
+		}
+		return
+	}
 	if test := getAccountReasoningTest(c); test != nil {
 		switch event.Type {
 		case "image", "audio", "video":
@@ -3563,7 +3630,9 @@ func (s *AccountTestService) sendEvent(c *gin.Context, event TestEvent) {
 
 // sendErrorAndEnd sends an error event and ends the stream
 func (s *AccountTestService) sendErrorAndEnd(c *gin.Context, errorMsg string) error {
-	logAccountTestError(c, errorMsg)
+	if scheduledCandyRun(c) == nil {
+		logAccountTestError(c, errorMsg)
+	}
 	s.sendEvent(c, TestEvent{Type: "error", Error: errorMsg})
 	return fmt.Errorf("%s", errorMsg)
 }

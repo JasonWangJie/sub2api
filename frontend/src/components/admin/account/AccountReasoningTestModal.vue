@@ -1,6 +1,17 @@
 <template>
   <BaseDialog :show="account !== null" :title="label('title')" width="extra-wide" @close="emit('close')">
     <div class="space-y-5" @keydown="handleShortcut">
+      <div class="inline-flex gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800" role="group" :aria-label="label('title')">
+        <button
+          v-for="tab in tabs"
+          :key="tab"
+          type="button"
+          class="rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
+          :class="activeTab === tab ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-600 dark:text-dark-100' : 'text-gray-500 dark:text-dark-300'"
+          :aria-pressed="activeTab === tab"
+          @click="activeTab = tab"
+        >{{ label(tab) }}</button>
+      </div>
       <div class="grid gap-3 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-dark-700 dark:bg-dark-900/60 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,0.8fr)] sm:items-start">
         <div class="min-w-0">
           <div class="text-xs font-medium text-gray-500 dark:text-dark-400">{{ label('account') }}</div>
@@ -11,12 +22,12 @@
             {{ label('model') }}
           </label>
           <Select
-            v-if="models.length > 0"
+            v-if="visibleModels.length > 0"
             id="reasoning-test-model"
             v-model="selectedModel"
-            :options="models"
+            :options="visibleModels"
             :aria-label="label('model')"
-            :disabled="running"
+            :disabled="modelControlsDisabled"
             :creatable="canEnterModel"
             :creatable-prefix="label('useModel')"
             searchable
@@ -27,7 +38,7 @@
             v-model="selectedModel"
             class="input w-full"
             :placeholder="label('modelPlaceholder')"
-            :disabled="running"
+            :disabled="modelControlsDisabled"
             spellcheck="false"
           />
           <p v-else class="text-sm text-gray-500 dark:text-dark-400" role="status">
@@ -49,13 +60,13 @@
             v-model="selectedEffort"
             :options="effortOptions"
             :aria-label="label('effort')"
-            :disabled="running || !availableEfforts.length"
+            :disabled="modelControlsDisabled || effortOptions.length <= 1"
             :searchable="false"
           />
         </div>
       </div>
 
-      <div class="grid gap-4 lg:grid-cols-2">
+      <div v-show="activeTab === 'manual'" class="grid gap-4 lg:grid-cols-2">
         <section class="min-w-0 rounded-xl border border-gray-200 p-4 dark:border-dark-700">
           <div class="mb-4 inline-flex max-w-full gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800" role="group" :aria-label="label('question')">
             <button
@@ -148,13 +159,75 @@
           </div>
         </section>
       </div>
+      <section v-if="activeTab === 'scheduled'" class="space-y-4">
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border border-gray-200 p-4 dark:border-dark-700">
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="scheduleEnabled" type="checkbox" :disabled="!scheduleConfig || savingSchedule" />
+            {{ label('scheduleEnabled') }}
+          </label>
+          <label class="flex items-center gap-2 text-sm">
+            {{ label('intervalMinutes') }}
+            <input v-model.number="scheduleInterval" class="input w-24" type="number" min="1" max="2147483647"
+              step="1" :disabled="!scheduleEnabled || !scheduleConfig || savingSchedule" />
+          </label>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-500 dark:text-dark-400" role="status">
+            <span>{{ label('nextRun') }} {{ formatTime(scheduleConfig?.next_run_at) }}</span>
+            <span v-if="scheduleConfig?.paused" class="badge badge-warning">{{ label('pausedBySchedule') }}</span>
+          </div>
+          <p class="w-full text-xs text-gray-500 dark:text-dark-400">{{ label('scheduleRule') }}</p>
+        </div>
+        <p v-if="scheduleError" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ scheduleError }}</p>
+        <p v-else-if="scheduleSaved" role="status" class="text-sm text-emerald-700 dark:text-emerald-400">{{ label('scheduleSaved') }}</p>
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold">{{ label('scheduleHistory') }}</h3>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="loadingSchedule" @click="loadSchedule(false)">
+              {{ t('common.refresh') }}
+            </button>
+          </div>
+          <p v-if="historyError" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ historyError }}</p>
+          <p v-else-if="loadingSchedule && !history" class="text-sm text-gray-500 dark:text-dark-400">{{ t('common.loading') }}</p>
+          <p v-else-if="!history?.items.length" class="text-sm text-gray-500 dark:text-dark-400">{{ label('noScheduleHistory') }}</p>
+          <div v-else class="overflow-x-auto rounded-lg border border-gray-200 dark:border-dark-700">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-gray-50 dark:bg-dark-800">
+                <tr>
+                  <th v-for="column in historyColumns" :key="column" scope="col" class="whitespace-nowrap px-3 py-2 font-medium">{{ label(column) }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200 dark:divide-dark-700">
+                <tr v-for="run in history.items" :key="run.id">
+                  <td class="whitespace-nowrap px-3 py-2">{{ formatTime(run.started_at) }}</td>
+                  <td class="max-w-72 break-words px-3 py-2">
+                    {{ run.model_id }}<template v-if="run.upstream_model && run.upstream_model !== run.model_id"> → {{ run.upstream_model }}</template>
+                  </td>
+                  <td class="px-3 py-2">{{ effortLabel(run.reasoning_effort) }}</td>
+                  <td class="whitespace-nowrap px-3 py-2">
+                    <span class="badge" :class="run.status === 'passed' ? 'badge-success' : run.status === 'failed' ? 'badge-danger' : 'badge-warning'">
+                      {{ label(`runStatus.${run.status}`) }}
+                    </span>
+                  </td>
+                  <td class="px-3 py-2">{{ runReason(run.reason) }}</td>
+                  <td class="px-3 py-2">{{ run.email_status ? label(`mailStatus.${run.email_status}`, { sent: String(run.email_sent), failed: String(run.email_failed) }) : '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="history && history.pages > 1" class="flex items-center justify-end gap-2 text-sm">
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="loadingSchedule || history.page <= 1" @click="loadSchedule(false, history.page - 1)">{{ label('historyPrevious') }}</button>
+            <span class="tabular-nums">{{ history.page }} / {{ history.pages }}</span>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="loadingSchedule || history.page >= history.pages" @click="loadSchedule(false, history.page + 1)">{{ label('historyNext') }}</button>
+          </div>
+        </div>
+      </section>
     </div>
 
     <template #footer>
       <div class="flex flex-wrap items-center justify-end gap-3" @keydown="handleShortcut">
-        <span class="mr-auto hidden text-xs text-gray-500 dark:text-dark-400 sm:inline">{{ label('shortcut') }}</span>
+        <span v-if="activeTab === 'manual'" class="mr-auto hidden text-xs text-gray-500 dark:text-dark-400 sm:inline">{{ label('shortcut') }}</span>
         <button type="button" class="btn btn-secondary" @click="emit('close')">{{ t('common.close') }}</button>
-        <button v-if="running" type="button" class="btn btn-primary" @click="stopTest">{{ label('stop') }}</button>
+        <button v-if="activeTab === 'scheduled'" type="button" class="btn btn-primary" :disabled="!canSaveSchedule" @click="saveSchedule">{{ t('common.save') }}</button>
+        <button v-else-if="running" type="button" class="btn btn-primary" @click="stopTest">{{ label('stop') }}</button>
         <button v-else type="button" class="btn btn-primary" :disabled="!canSend" @click="sendTest">
           {{ result ? label('sendAgain') : label('send') }}
         </button>
@@ -169,22 +242,26 @@ import { useI18n } from 'vue-i18n'
 
 import { adminAPI } from '@/api/admin'
 import { openAccountTestStream, readAccountTestEvents } from '@/api/admin/accountTestStream'
+import { getScheduledReasoningConfig, getScheduledReasoningHistory, putScheduledReasoningConfig } from '@/api/admin/scheduledReasoningTests'
+import type { ScheduledReasoningConfig, ScheduledReasoningResult } from '@/api/admin/scheduledReasoningTests'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import { Icon } from '@/components/icons'
 import { useClipboard } from '@/composables/useClipboard'
 import { getModelsByPlatform } from '@/composables/useModelWhitelist'
 import { getProviderProfile } from '@/constants/platformCatalog'
-import type { AccountListItem } from '@/types'
+import type { AccountListItem, PaginatedResponse } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{ account: AccountListItem | null }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; 'schedule-updated': [id: number, paused: boolean] }>()
 const { t, locale } = useI18n()
 const { copyToClipboard } = useClipboard()
 const label = (key: string, params: Record<string, string> = {}) => t(`admin.accounts.reasoningTest.${key}`, params)
 
 const questionModes = ['preset', 'custom'] as const
+const tabs = ['manual', 'scheduled'] as const
+const historyColumns = ['runTime', 'model', 'effort', 'runResult', 'runReason', 'runEmail']
 const flavors = ['apple', 'peach', 'watermelon'] as const
 const candyRows = [
   { shape: 'round', counts: [7, 9, 8] },
@@ -205,8 +282,40 @@ interface TestResult {
   duration: number | null
 }
 
-const selectedModel = ref<string | null>(null)
-const selectedEffort = ref('default')
+const activeTab = ref<(typeof tabs)[number]>('manual')
+const manualModel = ref<string | null>(null)
+const manualEffort = ref('default')
+const scheduledModel = ref<string | null>(null)
+const scheduledEffort = ref('default')
+const scheduleConfig = ref<ScheduledReasoningConfig | null>(null)
+const scheduleEnabled = ref(false)
+const scheduleInterval = ref<number | ''>('')
+const savingSchedule = ref(false)
+const loadingSchedule = ref(false)
+const scheduleError = ref('')
+const scheduleSaved = ref(false)
+const history = ref<PaginatedResponse<ScheduledReasoningResult> | null>(null)
+const historyError = ref('')
+let scheduleRequest: AbortController | null = null
+
+const selectedModel = computed({
+  get: () => activeTab.value === 'manual' ? manualModel.value : scheduledModel.value,
+  set: (value: string | null) => {
+    if (activeTab.value === 'manual') {
+      manualModel.value = value
+    } else {
+      scheduledEffort.value = 'default'
+      scheduledModel.value = value
+    }
+  }
+})
+const selectedEffort = computed({
+  get: () => activeTab.value === 'manual' ? manualEffort.value : scheduledEffort.value,
+  set: (value: string) => {
+    if (activeTab.value === 'manual') manualEffort.value = value
+    else scheduledEffort.value = value
+  }
+})
 const models = ref<{ value: string; label: string; efforts?: string[] }[]>([])
 const queriedEfforts = ref<string[]>([])
 const loadingModels = ref(false)
@@ -221,7 +330,33 @@ let testRequest: AbortController | null = null
 const running = computed(() => result.value?.status === 'sending')
 const effortLabel = (effort: string) => label(`effortLevels.${effort}`)
 const availableEfforts = computed(() => models.value.find((model) => model.value === selectedModel.value)?.efforts ?? queriedEfforts.value)
-const effortOptions = computed(() => ['default', ...availableEfforts.value].map((effort) => ({ value: effort, label: effortLabel(effort) })))
+const visibleModels = computed(() => {
+  const savedModel = scheduledModel.value
+  if (activeTab.value === 'scheduled' && savedModel && !models.value.some((model) => model.value === savedModel)) {
+    return [...models.value, { value: savedModel, label: savedModel }]
+  }
+  return models.value
+})
+const effortOptions = computed(() => {
+  const efforts = new Set(['default', ...availableEfforts.value])
+  if (activeTab.value === 'scheduled') efforts.add(scheduledEffort.value)
+  return [...efforts].map((effort) => ({ value: effort, label: effortLabel(effort) }))
+})
+const modelControlsDisabled = computed(() => activeTab.value === 'manual'
+  ? running.value
+  : !scheduleEnabled.value || !scheduleConfig.value || savingSchedule.value)
+const canSaveSchedule = computed(() => Boolean(scheduleConfig.value && !savingSchedule.value &&
+  (scheduleEnabled.value
+    ? scheduledModel.value?.trim() && typeof scheduleInterval.value === 'number' &&
+      Number.isInteger(scheduleInterval.value) && scheduleInterval.value > 0 && scheduleInterval.value <= 2147483647
+    : scheduleConfig.value.enabled)))
+const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'medium' }))
+const formatTime = (value?: string | null) => value ? timeFormat.value.format(new Date(value)) : '—'
+const runReason = (reason: string) => {
+  if (!reason) return '—'
+  if (reason.startsWith('http_')) return label('runReasons.http', { code: reason.slice(5) })
+  return label(`runReasons.${reason}`)
+}
 const elapsedSeconds = computed(() => new Intl.NumberFormat(locale.value, {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1
@@ -279,13 +414,72 @@ async function loadModels() {
       }
     }
     models.value = options
-    selectedModel.value = options[0]?.value ?? (canEnterModel.value ? selectedModel.value : null)
+    manualModel.value = options[0]?.value ?? (canEnterModel.value ? manualModel.value : null)
   } catch {
     if (modelRequest === controller && !controller.signal.aborted) {
       modelsError.value = label('modelLoadFailed')
     }
   } finally {
     if (modelRequest === controller) loadingModels.value = false
+  }
+}
+
+function applySchedule(config: ScheduledReasoningConfig, initializeForm: boolean) {
+  scheduleConfig.value = config
+  if (initializeForm) {
+    scheduledModel.value = config.model_id || null
+    scheduledEffort.value = config.reasoning_effort
+    scheduleInterval.value = config.interval_minutes || ''
+    scheduleEnabled.value = config.enabled
+  }
+  if (props.account) emit('schedule-updated', props.account.id, config.paused)
+}
+
+async function loadSchedule(initializeForm: boolean, page = history.value?.page ?? 1) {
+  const id = props.account?.id
+  if (id == null) return
+  scheduleRequest?.abort()
+  const controller = new AbortController()
+  scheduleRequest = controller
+  loadingSchedule.value = true
+  scheduleError.value = ''
+  historyError.value = ''
+  const [config, results] = await Promise.allSettled([
+    getScheduledReasoningConfig(id, controller.signal),
+    getScheduledReasoningHistory(id, page, controller.signal)
+  ])
+  if (controller.signal.aborted) return
+  loadingSchedule.value = false
+  if (config.status === 'fulfilled') applySchedule(config.value, initializeForm || !scheduleConfig.value)
+  else scheduleError.value = extractApiErrorMessage(config.reason, label('scheduleLoadFailed'))
+  if (results.status === 'fulfilled') history.value = results.value
+  else historyError.value = extractApiErrorMessage(results.reason, label('scheduleLoadFailed'))
+}
+
+async function saveSchedule() {
+  const id = props.account?.id
+  if (id == null || !canSaveSchedule.value) return
+  scheduleRequest?.abort()
+  loadingSchedule.value = false
+  savingSchedule.value = true
+  scheduleError.value = ''
+  scheduleSaved.value = false
+  try {
+    const config = await putScheduledReasoningConfig(id, scheduleEnabled.value ? {
+      enabled: true,
+      model_id: scheduledModel.value?.trim() ?? '',
+      reasoning_effort: scheduledEffort.value,
+      interval_minutes: Number(scheduleInterval.value),
+      locale: locale.value === 'en' ? 'en' : 'zh'
+    } : { enabled: false })
+    if (props.account?.id !== id) return
+    applySchedule(config, true)
+    scheduleSaved.value = true
+    await loadSchedule(false, 1)
+  } catch (error) {
+    if (props.account?.id === id) scheduleError.value = extractApiErrorMessage(error, label('scheduleSaveFailed'))
+  } finally {
+    if (props.account?.id === id) savingSchedule.value = false
   }
 }
 
@@ -372,7 +566,7 @@ function stopTest() {
 }
 
 function handleShortcut(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing || event.repeat) return
+  if (activeTab.value !== 'manual' || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing || event.repeat) return
   event.preventDefault()
   void sendTest()
 }
@@ -380,15 +574,29 @@ function handleShortcut(event: KeyboardEvent) {
 function cancelRequests() {
   modelRequest?.abort()
   testRequest?.abort()
+  scheduleRequest?.abort()
   modelRequest = null
   testRequest = null
+  scheduleRequest = null
 }
 
 watch(() => props.account?.id, (id) => {
   cancelRequests()
   models.value = []
-  selectedModel.value = null
-  selectedEffort.value = 'default'
+  activeTab.value = 'manual'
+  manualModel.value = null
+  manualEffort.value = 'default'
+  scheduledModel.value = null
+  scheduledEffort.value = 'default'
+  scheduleConfig.value = null
+  scheduleEnabled.value = false
+  scheduleInterval.value = ''
+  loadingSchedule.value = false
+  savingSchedule.value = false
+  scheduleError.value = ''
+  scheduleSaved.value = false
+  history.value = null
+  historyError.value = ''
   loadingModels.value = false
   modelsError.value = ''
   customPrompt.value = ''
@@ -417,8 +625,17 @@ watch([() => props.account?.id, selectedModel], ([id, model], _previous, onClean
   })
 })
 
-watch(availableEfforts, (efforts) => {
-  if (!efforts.includes(selectedEffort.value)) selectedEffort.value = 'default'
+watch([activeTab, availableEfforts], ([tab, efforts]) => {
+  if (tab === 'manual' && !efforts.includes(manualEffort.value)) manualEffort.value = 'default'
+})
+
+watch(activeTab, (tab, _oldTab, onCleanup) => {
+  if (tab !== 'scheduled') return
+  void loadSchedule(!scheduleConfig.value, 1)
+  const timer = window.setInterval(() => {
+    if (!savingSchedule.value && !loadingSchedule.value && (history.value?.page ?? 1) === 1) void loadSchedule(false, 1)
+  }, 30_000)
+  onCleanup(() => window.clearInterval(timer))
 })
 
 onBeforeUnmount(cancelRequests)

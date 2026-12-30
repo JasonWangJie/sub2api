@@ -459,7 +459,13 @@ func (s *AntigravityGatewayService) requestConnectionTest(ctx context.Context, a
 	if s.tokenProvider == nil {
 		return nil, "", errors.New("antigravity token provider not configured")
 	}
-	accessToken, err := s.tokenProvider.GetAccessToken(ctx, account)
+	var accessToken string
+	var err error
+	if AccountTestSingleAttempt(ctx) && account.Type == AccountTypeOAuth {
+		accessToken, err = scheduledAccountAccessToken(account)
+	} else {
+		accessToken, err = s.tokenProvider.GetAccessToken(ctx, account)
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("获取 access_token 失败: %w", err)
 	}
@@ -493,6 +499,19 @@ func (s *AntigravityGatewayService) requestConnectionTest(ctx context.Context, a
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
+	}
+
+	if AccountTestSingleAttempt(ctx) {
+		baseURL := resolveAntigravityForwardBaseURL(account)
+		if baseURL == "" {
+			return nil, "", errors.New("no antigravity forward base url configured")
+		}
+		req, err := antigravity.NewAPIRequestWithURL(ctx, baseURL, "streamGenerateContent", accessToken, requestBody)
+		if err != nil {
+			return nil, "", err
+		}
+		resp, err := s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
+		return resp, mappedModel, err
 	}
 
 	// 复用 antigravityRetryLoop：完整的重试 / credits overages / 智能重试

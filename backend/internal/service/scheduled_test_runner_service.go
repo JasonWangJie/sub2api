@@ -24,6 +24,7 @@ const (
 type ScheduledTestRunnerService struct {
 	planRepo       ScheduledTestPlanRepository
 	scheduledSvc   *ScheduledTestService
+	reasoningSvc   *ScheduledReasoningTestService
 	accountTestSvc *AccountTestService
 	rateLimitSvc   *RateLimitService
 	cfg            *config.Config
@@ -110,7 +111,25 @@ func (s *ScheduledTestRunnerService) Stop() {
 func (s *ScheduledTestRunnerService) runScheduled() {
 	// Delay 10s so execution lands at ~:10 of each minute instead of :00.
 	time.Sleep(10 * time.Second)
+	var scheduledReasoning sync.WaitGroup
+	if s.reasoningSvc != nil {
+		scheduledReasoning.Go(s.runDueReasoningTests)
+	}
 	s.runDuePlans()
+	scheduledReasoning.Wait()
+}
+
+func (s *ScheduledTestRunnerService) runDueReasoningTests() {
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	release, ok := tryAcquireSingletonLeaderLock(lockCtx, s.lockCache, s.db, "scheduled_test:reasoning_runner", s.instanceID, scheduledTestRunnerLeaderLockTTL)
+	lockCancel()
+	if !ok {
+		return
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	s.reasoningSvc.runDue(ctx)
 }
 
 func (s *ScheduledTestRunnerService) runDuePlans() {
