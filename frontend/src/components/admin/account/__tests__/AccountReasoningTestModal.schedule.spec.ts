@@ -21,7 +21,9 @@ vi.mock('vue-i18n', async (importOriginal) => {
   const { ref } = await import('vue')
   return {
     ...(await importOriginal<typeof import('vue-i18n')>()),
-    useI18n: () => ({ t: (key: string) => key, locale: ref('zh') })
+    useI18n: () => ({ t: (key: string, params?: Record<string, number>) => key.endsWith('.recentHistoryStats') && params
+      ? `${key} ${params.total}/${params.passed}/${params.failed}/${params.inconclusive}`
+      : key, locale: ref('zh') })
   }
 })
 
@@ -58,7 +60,9 @@ describe('account reasoning test schedule', () => {
       { id: 'configured-model', supported_reasoning_levels: ['high'] }
     ])
     api.getConfig.mockResolvedValue(off)
-    api.history.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
+    api.history.mockResolvedValue({
+      items: [], total: 0, page: 1, page_size: 20, pages: 0, recent: { total: 0, passed: 0, failed: 0, inconclusive: 0 }
+    })
   })
 
   it('requires an explicit model and saves the selected effort, interval, and preset language', async () => {
@@ -98,7 +102,7 @@ describe('account reasoning test schedule', () => {
         reasoning_effort: 'high', status: 'failed', reason: 'missing_literal',
         email_status: 'failed', email_sent: 0, email_failed: 2
       }],
-      total: 1, page: 1, page_size: 20, pages: 1
+      total: 3, page: 1, page_size: 20, pages: 1, recent: { total: 3, passed: 1, failed: 1, inconclusive: 1 }
     })
     const wrapper = render()
     const button = (label: string) => wrapper.findAll('button').find((entry) => entry.text() === label)!
@@ -108,6 +112,7 @@ describe('account reasoning test schedule', () => {
     expect(wrapper.text()).toContain(key('runStatus.failed'))
     expect(wrapper.text()).toContain(key('mailStatus.failed'))
     expect(wrapper.text()).toContain('configured-model → actual-model')
+    expect(wrapper.text()).toContain(`${key('recentHistoryStats')} 3/1/1/1`)
     const manageSwitch = wrapper.get('[role="switch"]')
     expect(manageSwitch.attributes('aria-checked')).toBe('true')
     await manageSwitch.trigger('click')
@@ -129,6 +134,7 @@ describe('account reasoning test schedule', () => {
     expect(api.putConfig).toHaveBeenCalledWith(27, { enabled: false })
     expect(wrapper.text()).not.toContain(key('pausedBySchedule'))
     expect(wrapper.text()).toContain(key('runStatus.failed'))
+    expect(wrapper.text()).toContain(`${key('recentHistoryStats')} 3/1/1/1`)
     wrapper.unmount()
   })
 })

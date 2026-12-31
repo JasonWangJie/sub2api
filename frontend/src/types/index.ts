@@ -1374,6 +1374,7 @@ export interface Account {
 
   // Rate limit & scheduling fields
   schedulable: boolean
+  reasoning_test_enabled?: boolean
   reasoning_test_paused?: boolean
   rate_limited_at: string | null
   rate_limit_reset_at: string | null

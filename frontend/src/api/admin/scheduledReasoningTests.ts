@@ -25,6 +25,15 @@ export interface ScheduledReasoningResult {
   email_failed: number
 }
 
+export interface ScheduledReasoningHistory extends PaginatedResponse<ScheduledReasoningResult> {
+  recent: {
+    total: number
+    passed: number
+    failed: number
+    inconclusive: number
+  }
+}
+
 type SaveScheduledReasoningConfig = Pick<ScheduledReasoningConfig,
   'enabled' | 'manage_scheduling' | 'model_id' | 'reasoning_effort' | 'locale' | 'interval_minutes'> | { enabled: false }
 
@@ -41,7 +50,7 @@ export async function putScheduledReasoningConfig(id: number, config: SaveSchedu
 }
 
 export async function getScheduledReasoningHistory(id: number, page: number, signal?: AbortSignal) {
-  const { data } = await apiClient.get<PaginatedResponse<ScheduledReasoningResult>>(`${endpoint(id)}/results`,
+  const { data } = await apiClient.get<ScheduledReasoningHistory>(`${endpoint(id)}/results`,
     { params: { page, page_size: 20 }, signal })
   return data
 }

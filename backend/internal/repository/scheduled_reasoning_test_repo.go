@@ -9,6 +9,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 type scheduledReasoningTestRepository struct {
@@ -39,6 +40,28 @@ func readScheduledReasoningConfig(row *sql.Row) (*service.ScheduledReasoningTest
 
 func (r *scheduledReasoningTestRepository) Get(ctx context.Context, id int64) (*service.ScheduledReasoningTestConfig, error) {
 	return readScheduledReasoningConfig(r.db.QueryRowContext(ctx, scheduledReasoningConfigQuery, id))
+}
+
+func (r *scheduledReasoningTestRepository) EnabledAccounts(ctx context.Context, accountIDs []int64) (map[int64]bool, error) {
+	if len(accountIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT account_id FROM account_reasoning_test_configs
+		WHERE enabled AND account_id = ANY($1)`, pq.Array(accountIDs))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	enabled := make(map[int64]bool)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		enabled[id] = true
+	}
+	return enabled, rows.Err()
 }
 
 func (r *scheduledReasoningTestRepository) Save(ctx context.Context, config *service.ScheduledReasoningTestConfig, manageScheduling *bool) (*service.ScheduledReasoningTestConfig, error) {
@@ -92,13 +115,22 @@ func (r *scheduledReasoningTestRepository) Save(ctx context.Context, config *ser
 	return out, nil
 }
 
-func (r *scheduledReasoningTestRepository) History(ctx context.Context, id int64, params pagination.PaginationParams) ([]service.ScheduledReasoningTestRun, int64, error) {
+func (r *scheduledReasoningTestRepository) History(ctx context.Context, id int64, params pagination.PaginationParams) (service.ScheduledReasoningTestHistory, error) {
+	var history service.ScheduledReasoningTestHistory
 	if _, err := r.Get(ctx, id); err != nil {
-		return nil, 0, err
+		return history, err
 	}
-	var total int64
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM account_reasoning_test_runs WHERE account_id = $1`, id).Scan(&total); err != nil {
-		return nil, 0, err
+	err := r.db.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM account_reasoning_test_runs WHERE account_id = $1),
+		       count(*), count(*) FILTER (WHERE status = 'passed'),
+		       count(*) FILTER (WHERE status = 'failed'), count(*) FILTER (WHERE status = 'inconclusive')
+		FROM (
+			SELECT status FROM account_reasoning_test_runs
+			WHERE account_id = $1 AND status IN ('passed', 'failed', 'inconclusive')
+			ORDER BY started_at DESC, id DESC LIMIT 100
+		) recent`, id).Scan(&history.Total, &history.Recent.Total, &history.Recent.Passed, &history.Recent.Failed, &history.Recent.Inconclusive)
+	if err != nil {
+		return history, err
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, scheduled_at, started_at, finished_at, model_id, upstream_model, reasoning_effort,
@@ -106,19 +138,19 @@ func (r *scheduledReasoningTestRepository) History(ctx context.Context, id int64
 		FROM account_reasoning_test_runs WHERE account_id = $1
 		ORDER BY started_at DESC, id DESC LIMIT $2 OFFSET $3`, id, params.Limit(), params.Offset())
 	if err != nil {
-		return nil, 0, err
+		return history, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := make([]service.ScheduledReasoningTestRun, 0)
+	history.Items = make([]service.ScheduledReasoningTestRun, 0)
 	for rows.Next() {
 		var run service.ScheduledReasoningTestRun
 		if err := rows.Scan(&run.ID, &run.ScheduledAt, &run.StartedAt, &run.FinishedAt, &run.ModelID, &run.UpstreamModel,
 			&run.ReasoningEffort, &run.Status, &run.Reason, &run.EmailStatus, &run.EmailSent, &run.EmailFailed); err != nil {
-			return nil, 0, err
+			return history, err
 		}
-		out = append(out, run)
+		history.Items = append(history.Items, run)
 	}
-	return out, total, rows.Err()
+	return history, rows.Err()
 }
 
 func (r *scheduledReasoningTestRepository) ExpireRuns(ctx context.Context) error {

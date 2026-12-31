@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,47 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+type enabledReasoningTestRepo struct {
+	service.ScheduledReasoningTestRepository
+	enabled map[int64]bool
+}
+
+func (r *enabledReasoningTestRepo) EnabledAccounts(context.Context, []int64) (map[int64]bool, error) {
+	return r.enabled, nil
+}
+
+func TestAccountHandlerListReportsScheduledReasoningTestState(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	adminSvc := newStubAdminService()
+	adminSvc.accounts = []service.Account{{ID: 501, Name: "test account", Platform: service.PlatformOpenAI}}
+	repo := &enabledReasoningTestRepo{enabled: map[int64]bool{501: true}}
+	handler := &AccountHandler{
+		adminService:            adminSvc,
+		scheduledReasoningTests: service.NewScheduledReasoningTestService(repo, nil, nil, nil, nil),
+	}
+	router := gin.New()
+	router.GET("/api/v1/admin/accounts", handler.List)
+	for _, query := range []string{"?lite=0", "?lite=1"} {
+		url := "/api/v1/admin/accounts" + query
+		repo.enabled[501] = true
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), `"reasoning_test_enabled":true`)
+		etag := rec.Header().Get("ETag")
+		require.NotEmpty(t, etag)
+
+		delete(repo.enabled, 501)
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		req.Header.Set("If-None-Match", etag)
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.NotEqual(t, etag, rec.Header().Get("ETag"))
+		require.NotContains(t, rec.Body.String(), `"reasoning_test_enabled"`)
+	}
+}
 
 func TestAccountHandlerListLiteUsesCompactDTOAndETag(t *testing.T) {
 	router, adminSvc := setupAccountListRouter()

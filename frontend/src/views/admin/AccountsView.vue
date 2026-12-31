@@ -243,6 +243,15 @@
                   </template>
                 </HelpTooltip>
                 <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <span
+                  v-if="row.reasoning_test_enabled"
+                  role="img"
+                  class="inline-flex shrink-0 rounded-full bg-primary-50 p-0.5 text-primary-600 dark:bg-primary-900/30 dark:text-primary-300"
+                  :title="t('admin.accounts.reasoningTest.scheduleActive')"
+                  :aria-label="t('admin.accounts.reasoningTest.scheduleActive')"
+                >
+                  <Icon name="clock" size="xs" aria-hidden="true" />
+                </span>
                 <button
                   v-if="row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream')"
                   type="button"
@@ -473,10 +482,28 @@
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
-    <AccountReasoningTestModal :account="reasoningAcc" @close="reasoningAcc = null" @schedule-updated="updateReasoningTestPause" />
+    <AccountReasoningTestModal :account="reasoningAcc" @close="reasoningAcc = null" @schedule-updated="updateReasoningTestState" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
-    <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @reasoning-test="reasoningAcc = $event" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
+    <AccountActionMenu
+      :show="menu.show"
+      :account="menu.acc"
+      :anchor-rect="menu.anchorRect"
+      :disabling-reasoning-test="menu.acc !== null && disablingReasoningTests.has(menu.acc.id)"
+      @close="menu.show = false"
+      @test="handleTest"
+      @reasoning-test="reasoningAcc = $event"
+      @disable-reasoning-test="disableReasoningTest"
+      @stats="handleViewStats"
+      @schedule="handleSchedule"
+      @duplicate="handleDuplicateAccount"
+      @reauth="handleReAuth"
+      @refresh-token="handleRefresh"
+      @recover-state="handleRecoverState"
+      @reset-quota="handleResetQuota"
+      @set-privacy="handleSetPrivacy"
+      @create-spark-shadow="handleCreateSparkShadow"
+    />
     <SyncFromCrsModal :show="showSync" @close="showSync = false" @synced="reload" />
     <ImportDataModal :show="showImportData" @close="showImportData = false" @imported="handleDataImported" />
     <BulkEditAccountModal
@@ -512,6 +539,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { adminAPI } from '@/api/admin'
+import { putScheduledReasoningConfig, type ScheduledReasoningConfig } from '@/api/admin/scheduledReasoningTests'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import { useTableLoader } from '@/composables/useTableLoader'
 import { useSwipeSelect, type SwipeSelectVirtualContext } from '@/composables/useSwipeSelect'
@@ -673,6 +701,7 @@ const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>
 const exportingData = ref(false)
 const probingUpstreamBilling = reactive(new Set<number>())
 const syncingUpstreamGroup = reactive(new Set<number>())
+const disablingReasoningTests = reactive(new Set<number>())
 const upstreamBillingProbeGloballyEnabled = ref<boolean | undefined>(undefined)
 const upstreamBillingNow = ref(Date.now())
 const upstreamBillingRateETag = ref<string | null>(null)
@@ -1502,6 +1531,7 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
     current.current_window_cost !== next.current_window_cost ||
     current.active_sessions !== next.active_sessions ||
     current.schedulable !== next.schedulable ||
+    Boolean(current.reasoning_test_enabled) !== Boolean(next.reasoning_test_enabled) ||
     current.reasoning_test_paused !== next.reasoning_test_paused ||
     current.status !== next.status ||
     current.rate_limit_reset_at !== next.rate_limit_reset_at ||
@@ -1571,6 +1601,8 @@ const refreshAccountsIncrementally = async () => {
       },
       { etag: autoRefreshETag.value }
     )
+
+    if (inAutoRefreshSilentWindow()) return
 
     if (result.etag) {
       autoRefreshETag.value = result.etag
@@ -2062,10 +2094,25 @@ const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => 
   accounts.value = accounts.value.map((account) => (idSet.has(account.id) ? { ...account, schedulable } : account))
 }
 
-const updateReasoningTestPause = (id: number, paused: boolean) => {
-  accounts.value = accounts.value.map((account) => account.id === id && Boolean(account.reasoning_test_paused) !== paused
-    ? { ...account, reasoning_test_paused: paused }
-    : account)
+const updateReasoningTestState = (id: number, { enabled, paused }: ScheduledReasoningConfig) => {
+  const account = accounts.value.find(item => item.id === id)
+  if (!account) return
+  if (Boolean(account.reasoning_test_enabled) === enabled && Boolean(account.reasoning_test_paused) === paused) return
+  handleAccountUpdated({ ...account, reasoning_test_enabled: enabled, reasoning_test_paused: paused })
+}
+
+const disableReasoningTest = async ({ id }: Account) => {
+  if (disablingReasoningTests.has(id)) return
+  disablingReasoningTests.add(id)
+  try {
+    const config = await putScheduledReasoningConfig(id, { enabled: false })
+    updateReasoningTestState(id, config)
+    appStore.showSuccess(t('admin.accounts.reasoningTest.scheduleDisabled'))
+  } catch (error) {
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.reasoningTest.disableScheduleFailed')))
+  } finally {
+    disablingReasoningTests.delete(id)
+  }
 }
 const normalizeBulkSchedulableResult = (
   result: {
@@ -2301,7 +2348,8 @@ const mergeRuntimeFields = (oldAccount: Account, updatedAccount: Account): Accou
   ...updatedAccount,
   current_concurrency: updatedAccount.current_concurrency ?? oldAccount.current_concurrency,
   current_window_cost: updatedAccount.current_window_cost ?? oldAccount.current_window_cost,
-  active_sessions: updatedAccount.active_sessions ?? oldAccount.active_sessions
+  active_sessions: updatedAccount.active_sessions ?? oldAccount.active_sessions,
+  reasoning_test_enabled: updatedAccount.reasoning_test_enabled ?? oldAccount.reasoning_test_enabled
 })
 
 const syncPaginationAfterLocalRemoval = () => {

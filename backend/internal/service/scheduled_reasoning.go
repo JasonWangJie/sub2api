@@ -53,10 +53,24 @@ type ScheduledReasoningTestRun struct {
 	EmailFailed     int        `json:"email_failed"`
 }
 
+type ScheduledReasoningTestStats struct {
+	Total        int `json:"total"`
+	Passed       int `json:"passed"`
+	Failed       int `json:"failed"`
+	Inconclusive int `json:"inconclusive"`
+}
+
+type ScheduledReasoningTestHistory struct {
+	Items  []ScheduledReasoningTestRun
+	Total  int64
+	Recent ScheduledReasoningTestStats
+}
+
 type ScheduledReasoningTestRepository interface {
 	Get(context.Context, int64) (*ScheduledReasoningTestConfig, error)
+	EnabledAccounts(context.Context, []int64) (map[int64]bool, error)
 	Save(context.Context, *ScheduledReasoningTestConfig, *bool) (*ScheduledReasoningTestConfig, error)
-	History(context.Context, int64, pagination.PaginationParams) ([]ScheduledReasoningTestRun, int64, error)
+	History(context.Context, int64, pagination.PaginationParams) (ScheduledReasoningTestHistory, error)
 	ExpireRuns(context.Context) error
 	Claim(context.Context, time.Duration) (*ScheduledReasoningTestRun, error)
 	Finish(context.Context, *ScheduledReasoningTestRun) (bool, error)
@@ -78,6 +92,10 @@ func NewScheduledReasoningTestService(repo ScheduledReasoningTestRepository, acc
 
 func (s *ScheduledReasoningTestService) Get(ctx context.Context, id int64) (*ScheduledReasoningTestConfig, error) {
 	return s.repo.Get(ctx, id)
+}
+
+func (s *ScheduledReasoningTestService) EnabledAccounts(ctx context.Context, accountIDs []int64) (map[int64]bool, error) {
+	return s.repo.EnabledAccounts(ctx, accountIDs)
 }
 
 func (s *ScheduledReasoningTestService) Save(ctx context.Context, id int64, input ScheduledReasoningTestConfig, manageScheduling *bool) (*ScheduledReasoningTestConfig, error) {
@@ -109,7 +127,7 @@ func (s *ScheduledReasoningTestService) Save(ctx context.Context, id int64, inpu
 	return s.repo.Save(ctx, &input, manageScheduling)
 }
 
-func (s *ScheduledReasoningTestService) History(ctx context.Context, id int64, params pagination.PaginationParams) ([]ScheduledReasoningTestRun, int64, error) {
+func (s *ScheduledReasoningTestService) History(ctx context.Context, id int64, params pagination.PaginationParams) (ScheduledReasoningTestHistory, error) {
 	return s.repo.History(ctx, id, params)
 }
 

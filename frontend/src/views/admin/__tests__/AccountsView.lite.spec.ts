@@ -18,6 +18,7 @@ const {
   refreshCredentials,
   previewUpstreamGroup,
   updateAccount,
+  putScheduledReasoningConfig,
   showError,
   showWarning
 } = vi.hoisted(() => ({
@@ -32,9 +33,12 @@ const {
   refreshCredentials: vi.fn(),
   previewUpstreamGroup: vi.fn(),
   updateAccount: vi.fn(),
+  putScheduledReasoningConfig: vi.fn(),
   showError: vi.fn(),
   showWarning: vi.fn()
 }))
+
+vi.mock('@/api/admin/scheduledReasoningTests', () => ({ putScheduledReasoningConfig }))
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {
@@ -182,6 +186,7 @@ describe('admin AccountsView lite account list', () => {
     getAllProxies.mockReset().mockResolvedValue([])
     getAllGroups.mockReset().mockResolvedValue([{ id: 7, name: 'codex', platform: 'openai' }])
     refreshCredentials.mockReset()
+    putScheduledReasoningConfig.mockReset()
     showError.mockReset()
     showWarning.mockReset()
   })
@@ -541,6 +546,51 @@ describe('admin AccountsView lite account list', () => {
       expect.objectContaining({ lite: '1' }),
       expect.objectContaining({ etag: null })
     )
+    wrapper.unmount()
+  })
+
+  it('shows the schedule marker and closes only that account’s schedule from More', async () => {
+    const enabled = { ...listRow, reasoning_test_enabled: true, reasoning_test_paused: true }
+    const other = { ...listRow, id: 43, name: 'other row' }
+    listAccounts.mockResolvedValue({ items: [enabled, other], total: 2, page: 1, page_size: 20, pages: 1 })
+    putScheduledReasoningConfig.mockResolvedValue({ enabled: false, paused: false })
+    const wrapper = mountView(false)
+    await flushPromises()
+    const marker = '[aria-label="admin.accounts.reasoningTest.scheduleActive"]'
+    const row = wrapper.get('[data-account-name="compact row"]')
+    expect(row.find(marker).exists()).toBe(true)
+    expect(wrapper.get('[data-account-name="other row"]').find(marker).exists()).toBe(false)
+
+    const more = row.findAll('button').find(button => button.text() === 'common.more')!
+    await more.trigger('click')
+    const menu = () => new DOMWrapper(document.body.querySelector('.action-menu-content')!)
+    const disable = () => menu().findAll('button').find(button => button.text() === 'admin.accounts.reasoningTest.disableSchedule')
+    await disable()!.trigger('click')
+    await flushPromises()
+
+    expect(putScheduledReasoningConfig).toHaveBeenCalledTimes(1)
+    expect(putScheduledReasoningConfig).toHaveBeenCalledWith(42, { enabled: false })
+    expect(row.find(marker).exists()).toBe(false)
+    expect(wrapper.findComponent(AccountActionMenu).props('show')).toBe(false)
+    await more.trigger('click')
+    expect(disable()).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('updates the schedule marker when only scheduling configuration changes in auto-refresh', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+    const wrapper = mountView()
+    await flushPromises()
+    const marker = '[aria-label="admin.accounts.reasoningTest.scheduleActive"]'
+    expect(wrapper.find(marker).exists()).toBe(false)
+    listWithEtag.mockResolvedValue({
+      notModified: false, etag: 'scheduled', data: { items: [{ ...listRow, reasoning_test_enabled: true }], total: 1, pages: 1 }
+    })
+    await vi.advanceTimersByTimeAsync(6000)
+    await flushPromises()
+    expect(wrapper.find(marker).exists()).toBe(true)
     wrapper.unmount()
   })
 

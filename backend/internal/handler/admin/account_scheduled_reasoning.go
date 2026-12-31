@@ -70,11 +70,17 @@ func (h *AccountHandler) ListScheduledReasoningTestResults(c *gin.Context) {
 		return
 	}
 	page, pageSize := response.ParsePagination(c)
-	results, total, err := h.scheduledReasoningTests.History(c.Request.Context(), id,
+	history, err := h.scheduledReasoningTests.History(c.Request.Context(), id,
 		pagination.PaginationParams{Page: page, PageSize: pageSize})
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Paginated(c, results, total, page, pageSize)
+	response.Success(c, struct {
+		response.PaginatedData
+		Recent service.ScheduledReasoningTestStats `json:"recent"`
+	}{
+		PaginatedData: response.NewPaginatedData(history.Items, history.Total, page, pageSize),
+		Recent:        history.Recent,
+	})
 }

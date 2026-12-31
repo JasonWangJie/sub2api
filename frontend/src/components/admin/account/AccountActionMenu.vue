@@ -24,6 +24,16 @@
               <Icon name="lightbulb" size="sm" class="text-primary-500" />
               {{ t('admin.accounts.reasoningTest.title') }}
             </button>
+            <button
+              v-if="account.reasoning_test_enabled"
+              type="button"
+              class="flex w-full items-center gap-2 px-4 py-2 text-sm hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-dark-700"
+              :disabled="disablingReasoningTest"
+              @click="$emit('disable-reasoning-test', account); $emit('close')"
+            >
+              <Icon name="xCircle" size="sm" class="shrink-0 text-gray-500" />
+              {{ t('admin.accounts.reasoningTest.disableSchedule') }}
+            </button>
             <button @click="$emit('stats', account); $emit('close')" class="flex w-full items-center gap-2 px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-dark-700">
               <Icon name="chart" size="sm" class="text-indigo-500" />
               {{ t('admin.accounts.viewStats') }}
@@ -79,8 +89,13 @@ import { Icon } from '@/components/icons'
 import type { Account } from '@/types'
 import { supportsAccountQuota } from '@/utils/accountQuota'
 
-const props = defineProps<{ show: boolean; account: Account | null; anchorRect: DOMRect | null }>()
-const emit = defineEmits(['close', 'test', 'reasoning-test', 'stats', 'schedule', 'duplicate', 'reauth', 'refresh-token', 'recover-state', 'reset-quota', 'set-privacy', 'create-spark-shadow'])
+const props = defineProps<{
+  show: boolean
+  account: Account | null
+  anchorRect: DOMRect | null
+  disablingReasoningTest?: boolean
+}>()
+const emit = defineEmits(['close', 'test', 'reasoning-test', 'disable-reasoning-test', 'stats', 'schedule', 'duplicate', 'reauth', 'refresh-token', 'recover-state', 'reset-quota', 'set-privacy', 'create-spark-shadow'])
 const { t } = useI18n()
 const menuRef = ref<HTMLElement | null>(null)
 const { width: viewportWidth, height: viewportHeight } = useWindowSize()

@@ -200,6 +200,9 @@
               {{ t('common.refresh') }}
             </button>
           </div>
+          <p v-if="history?.recent && !historyError" class="text-sm text-gray-600 dark:text-dark-300">
+            {{ label('recentHistoryStats', history.recent) }}
+          </p>
           <p v-if="historyError" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ historyError }}</p>
           <p v-else-if="loadingSchedule && !history" class="text-sm text-gray-500 dark:text-dark-400">{{ t('common.loading') }}</p>
           <p v-else-if="!history?.items.length" class="text-sm text-gray-500 dark:text-dark-400">{{ label('noScheduleHistory') }}</p>
@@ -258,7 +261,7 @@ import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import { openAccountTestStream, readAccountTestEvents } from '@/api/admin/accountTestStream'
 import { getScheduledReasoningConfig, getScheduledReasoningHistory, putScheduledReasoningConfig } from '@/api/admin/scheduledReasoningTests'
-import type { ScheduledReasoningConfig, ScheduledReasoningResult } from '@/api/admin/scheduledReasoningTests'
+import type { ScheduledReasoningConfig, ScheduledReasoningHistory } from '@/api/admin/scheduledReasoningTests'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -266,14 +269,14 @@ import { Icon } from '@/components/icons'
 import { useClipboard } from '@/composables/useClipboard'
 import { getModelsByPlatform } from '@/composables/useModelWhitelist'
 import { getProviderProfile } from '@/constants/platformCatalog'
-import type { AccountListItem, PaginatedResponse } from '@/types'
+import type { AccountListItem } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{ account: AccountListItem | null }>()
-const emit = defineEmits<{ close: []; 'schedule-updated': [id: number, paused: boolean] }>()
+const emit = defineEmits<{ close: []; 'schedule-updated': [id: number, config: ScheduledReasoningConfig] }>()
 const { t, locale } = useI18n()
 const { copyToClipboard } = useClipboard()
-const label = (key: string, params: Record<string, string> = {}) => t(`admin.accounts.reasoningTest.${key}`, params)
+const label = (key: string, params: Record<string, string | number> = {}) => t(`admin.accounts.reasoningTest.${key}`, params)
 
 const questionModes = ['preset', 'custom'] as const
 const tabs = ['manual', 'scheduled'] as const
@@ -311,7 +314,7 @@ const savingSchedule = ref(false)
 const loadingSchedule = ref(false)
 const scheduleError = ref('')
 const scheduleSaved = ref(false)
-const history = ref<PaginatedResponse<ScheduledReasoningResult> | null>(null)
+const history = ref<ScheduledReasoningHistory | null>(null)
 const historyError = ref('')
 let scheduleRequest: AbortController | null = null
 
@@ -450,7 +453,7 @@ function applySchedule(config: ScheduledReasoningConfig, initializeForm: boolean
     scheduleEnabled.value = config.enabled
     scheduleManageScheduling.value = config.manage_scheduling
   }
-  if (props.account) emit('schedule-updated', props.account.id, config.paused)
+  if (props.account) emit('schedule-updated', props.account.id, config)
 }
 
 async function loadSchedule(initializeForm: boolean, page = history.value?.page ?? 1) {
