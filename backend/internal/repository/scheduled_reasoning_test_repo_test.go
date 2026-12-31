@@ -63,7 +63,7 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	const migration = "255_account_scheduled_reasoning_test.sql"
+	const migration = "256_account_reasoning_test_manage_scheduling.sql"
 	prior := fstest.MapFS{}
 	names, err := fs.Glob(migrations.FS, "*.sql")
 	require.NoError(t, err)
@@ -76,15 +76,33 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 		prior[filename] = &fstest.MapFile{Data: content}
 	}
 	require.NoError(t, applyMigrationsFS(ctx, db, prior))
-	var id int64
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO accounts (name, platform, type, status, schedulable, created_at, updated_at)
-		VALUES ('reasoning test fixture', 'openai', 'apikey', 'active', true, now(), now()) RETURNING id`).Scan(&id))
+	createAccount := func(name string) int64 {
+		t.Helper()
+		var id int64
+		require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO accounts (name, platform, type, status, schedulable, created_at, updated_at)
+			VALUES ($1, 'openai', 'apikey', 'active', true, now(), now()) RETURNING id`, name).Scan(&id))
+		return id
+	}
+	id := createAccount("reasoning test fixture")
+	legacyEnabled := createAccount("previously enabled reasoning test")
+	legacyDisabled := createAccount("previously disabled reasoning test")
+	_, err = db.ExecContext(ctx, `INSERT INTO account_reasoning_test_configs
+		(account_id, enabled, model_id, reasoning_effort, locale, interval_minutes, next_run_at)
+		VALUES ($1, true, 'alias', 'high', 'zh', 2, now() + interval '1 day'),
+		       ($2, false, 'alias', 'high', 'zh', 2, NULL)`, legacyEnabled, legacyDisabled)
+	require.NoError(t, err)
 	require.NoError(t, ApplyMigrations(ctx, db))
 
 	accounts := NewAccountRepository(dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db))), db, nil)
 	cache := &reasoningPauseTestCache{}
 	repo := NewScheduledReasoningTestRepository(db, accounts, cache)
 	peer := NewScheduledReasoningTestRepository(peerDB, accounts, nil)
+	migrated, err := repo.Get(ctx, legacyEnabled)
+	require.NoError(t, err)
+	require.True(t, migrated.ManageScheduling)
+	migrated, err = repo.Get(ctx, legacyDisabled)
+	require.NoError(t, err)
+	require.False(t, migrated.ManageScheduling)
 	getConfig := func() *service.ScheduledReasoningTestConfig {
 		t.Helper()
 		config, err := repo.Get(ctx, id)
@@ -119,14 +137,37 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 		require.Equal(t, email, notify)
 	}
 	require.False(t, getConfig().Enabled)
+	require.False(t, getConfig().ManageScheduling)
 	require.True(t, getAccount().IsSchedulable())
 	config := &service.ScheduledReasoningTestConfig{AccountID: id, Enabled: true, ModelID: "alias", ReasoningEffort: "high", Locale: "zh", IntervalMinutes: 2}
-	saved, err := repo.Save(ctx, config)
+	saved, err := repo.Save(ctx, config, nil)
 	require.NoError(t, err)
+	require.False(t, saved.ManageScheduling)
 	require.WithinDuration(t, time.Now().Add(2*time.Minute), *saved.NextRunAt, 5*time.Second)
 	run, err := peer.Claim(ctx, 4*time.Minute)
 	require.NoError(t, err)
 	require.Nil(t, run)
+
+	observeOnly := claim()
+	current, err := repo.IsCurrent(ctx, observeOnly)
+	require.NoError(t, err)
+	require.True(t, current)
+	finish(observeOnly, service.ReasoningTestFailed, false)
+	require.True(t, getAccount().IsSchedulable())
+	observed, _, err := repo.History(ctx, id, pagination.PaginationParams{Page: 1, PageSize: 1})
+	require.NoError(t, err)
+	require.Equal(t, service.ReasoningTestFailed, observed[0].Status)
+	require.Empty(t, observed[0].EmailStatus)
+
+	on, off := true, false
+	next := getConfig().NextRunAt
+	saved, err = repo.Save(ctx, config, &on)
+	require.NoError(t, err)
+	require.True(t, saved.ManageScheduling)
+	require.Equal(t, next, saved.NextRunAt)
+	saved, err = repo.Save(ctx, config, nil)
+	require.NoError(t, err)
+	require.True(t, saved.ManageScheduling, "legacy clients preserve the saved switch")
 
 	makeDue()
 	var first, second *service.ScheduledReasoningTestRun
@@ -156,7 +197,9 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 	require.True(t, cache.account.ReasoningTestPaused)
 	available, err := accounts.ListSchedulable(ctx)
 	require.NoError(t, err)
-	require.Empty(t, available)
+	for _, account := range available {
+		require.NotEqual(t, id, account.ID)
+	}
 	require.NoError(t, repo.RecordEmail(ctx, first.ID, "failed", 0, 2))
 
 	finish(claim(), service.ReasoningTestInconclusive, false)
@@ -171,7 +214,7 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 	require.NoError(t, accounts.SetRateLimited(ctx, id, rateLimit))
 	finish(claim(), service.ReasoningTestFailed, true)
 	stale := claim()
-	_, err = repo.Save(ctx, &service.ScheduledReasoningTestConfig{AccountID: id, Enabled: false})
+	_, err = repo.Save(ctx, &service.ScheduledReasoningTestConfig{AccountID: id, Enabled: false}, nil)
 	require.NoError(t, err)
 	require.False(t, getConfig().Paused)
 	require.False(t, getConfig().Enabled)
@@ -180,11 +223,11 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 	finish(stale, service.ReasoningTestFailed, false)
 	require.False(t, getConfig().Paused)
 
-	_, err = repo.Save(ctx, config)
+	_, err = repo.Save(ctx, config, nil)
 	require.NoError(t, err)
 	stale = claim()
 	config.Locale = "en"
-	_, err = repo.Save(ctx, config)
+	_, err = repo.Save(ctx, config, nil)
 	require.NoError(t, err)
 	finish(stale, service.ReasoningTestFailed, false)
 	require.False(t, getConfig().Paused)
@@ -198,7 +241,7 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 
 	latest, total, err := repo.History(ctx, id, pagination.PaginationParams{Page: 1, PageSize: 2})
 	require.NoError(t, err)
-	require.Equal(t, int64(8), total)
+	require.Equal(t, int64(9), total)
 	require.Equal(t, service.ReasoningTestPassed, latest[0].Status)
 	require.Equal(t, "interrupted", latest[1].Reason)
 	oldest, _, err := repo.History(ctx, id, pagination.PaginationParams{Page: 4, PageSize: 2})
@@ -207,6 +250,34 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 	require.Equal(t, "upstream-model", oldest[1].UpstreamModel)
 	require.Equal(t, "failed", oldest[1].EmailStatus)
 	require.Equal(t, 2, oldest[1].EmailFailed)
+
+	managedFailure := claim()
+	finish(managedFailure, service.ReasoningTestFailed, true)
+	require.True(t, getConfig().Paused)
+	next = getConfig().NextRunAt
+	saved, err = repo.Save(ctx, config, &off)
+	require.NoError(t, err)
+	require.False(t, saved.ManageScheduling)
+	require.True(t, saved.Enabled)
+	require.Equal(t, next, saved.NextRunAt)
+	current, err = repo.IsCurrent(ctx, managedFailure)
+	require.NoError(t, err)
+	require.False(t, current, "turning off scheduling actions cancels pending delivery")
+	finish(claim(), service.ReasoningTestPassed, false)
+	require.True(t, getConfig().Paused, "a recorded pass does not release an existing pause")
+	observed, _, err = repo.History(ctx, id, pagination.PaginationParams{Page: 1, PageSize: 1})
+	require.NoError(t, err)
+	require.Equal(t, service.ReasoningTestPassed, observed[0].Status)
+	require.Empty(t, observed[0].EmailStatus)
+	stale = claim()
+	_, err = repo.Save(ctx, config, &on)
+	require.NoError(t, err)
+	finish(stale, service.ReasoningTestPassed, false)
+	require.True(t, getConfig().Paused, "reenabling scheduling actions does not apply an older run")
+	finish(claim(), service.ReasoningTestPassed, false)
+	require.False(t, getConfig().Paused)
+	require.False(t, getAccount().Schedulable)
+	require.WithinDuration(t, rateLimit, *getAccount().RateLimitResetAt, time.Second)
 
 	stale = claim()
 	require.NoError(t, accounts.Delete(ctx, id))

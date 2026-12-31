@@ -3,6 +3,7 @@ import type { PaginatedResponse } from '@/types'
 
 export interface ScheduledReasoningConfig {
   enabled: boolean
+  manage_scheduling: boolean
   model_id: string
   reasoning_effort: string
   locale: '' | 'zh' | 'en'
@@ -25,7 +26,7 @@ export interface ScheduledReasoningResult {
 }
 
 type SaveScheduledReasoningConfig = Pick<ScheduledReasoningConfig,
-  'enabled' | 'model_id' | 'reasoning_effort' | 'locale' | 'interval_minutes'> | { enabled: false }
+  'enabled' | 'manage_scheduling' | 'model_id' | 'reasoning_effort' | 'locale' | 'interval_minutes'> | { enabled: false }
 
 const endpoint = (id: number) => `/admin/accounts/${id}/scheduled-reasoning-test`
 

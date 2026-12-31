@@ -26,7 +26,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
 })
 
 const account = { id: 27, name: 'test account', platform: 'openai', type: 'apikey' } as AccountListItem
-const off = { enabled: false, model_id: '', reasoning_effort: 'default', interval_minutes: 0, locale: '', paused: false, next_run_at: null }
+const off = { enabled: false, manage_scheduling: false, model_id: '', reasoning_effort: 'default', interval_minutes: 0, locale: '', paused: false, next_run_at: null }
 const enabled = { ...off, enabled: true, model_id: 'configured-model', reasoning_effort: 'high', interval_minutes: 30, locale: 'zh' }
 const key = (label: string) => `admin.accounts.reasoningTest.${label}`
 
@@ -69,7 +69,11 @@ describe('account reasoning test schedule', () => {
     await button(key('scheduled')).trigger('click')
     await flushPromises()
     expect((wrapper.get('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(false)
+    const manageSwitch = wrapper.get('[role="switch"]')
+    expect(manageSwitch.attributes('aria-checked')).toBe('false')
+    expect(manageSwitch.attributes()).toHaveProperty('disabled')
     await wrapper.get('input[type="checkbox"]').setValue(true)
+    expect(manageSwitch.attributes()).not.toHaveProperty('disabled')
     await wrapper.get('input[type="number"]').setValue(30)
     expect(button('common.save').attributes()).toHaveProperty('disabled')
     await wrapper.get('#reasoning-test-model').setValue('configured-model')
@@ -79,7 +83,7 @@ describe('account reasoning test schedule', () => {
     await button('common.save').trigger('click')
     await flushPromises()
     expect(api.putConfig).toHaveBeenCalledWith(27, {
-      enabled: true, model_id: 'configured-model', reasoning_effort: 'high', interval_minutes: 30, locale: 'zh'
+      enabled: true, manage_scheduling: false, model_id: 'configured-model', reasoning_effort: 'high', interval_minutes: 30, locale: 'zh'
     })
     await button(key('manual')).trigger('click')
     expect((wrapper.get('#reasoning-test-model').element as HTMLSelectElement).value).toBe('first-model')
@@ -87,7 +91,7 @@ describe('account reasoning test schedule', () => {
   })
 
   it('keeps history visible when the account is paused and after disabling', async () => {
-    api.getConfig.mockResolvedValue({ ...enabled, paused: true })
+    api.getConfig.mockResolvedValue({ ...enabled, paused: true, manage_scheduling: true })
     api.history.mockResolvedValue({
       items: [{
         id: 11, started_at: '2026-12-30T10:20:30Z', model_id: 'configured-model', upstream_model: 'actual-model',
@@ -104,6 +108,19 @@ describe('account reasoning test schedule', () => {
     expect(wrapper.text()).toContain(key('runStatus.failed'))
     expect(wrapper.text()).toContain(key('mailStatus.failed'))
     expect(wrapper.text()).toContain('configured-model → actual-model')
+    const manageSwitch = wrapper.get('[role="switch"]')
+    expect(manageSwitch.attributes('aria-checked')).toBe('true')
+    await manageSwitch.trigger('click')
+    expect(manageSwitch.attributes('aria-checked')).toBe('false')
+    api.putConfig.mockResolvedValue({ ...enabled, paused: true })
+    api.getConfig.mockResolvedValue({ ...enabled, paused: true })
+    await button('common.save').trigger('click')
+    await flushPromises()
+    expect(api.putConfig).toHaveBeenLastCalledWith(27, {
+      enabled: true, manage_scheduling: false, model_id: 'configured-model', reasoning_effort: 'high', interval_minutes: 30, locale: 'zh'
+    })
+    expect(wrapper.text()).toContain(key('schedulePauseRetained'))
+    expect(wrapper.text()).toContain(key('runStatus.failed'))
     await wrapper.get('input[type="checkbox"]').setValue(false)
     api.putConfig.mockResolvedValue(off)
     api.getConfig.mockResolvedValue(off)

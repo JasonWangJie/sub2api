@@ -22,7 +22,7 @@ func NewScheduledReasoningTestRepository(db *sql.DB, accounts service.AccountRep
 }
 
 const scheduledReasoningConfigQuery = `
-	SELECT a.id, COALESCE(c.enabled, false), COALESCE(c.model_id, ''),
+	SELECT a.id, COALESCE(c.enabled, false), COALESCE(c.manage_scheduling, false), COALESCE(c.model_id, ''),
 	       COALESCE(c.reasoning_effort, 'default'), COALESCE(c.locale, ''),
 	       COALESCE(c.interval_minutes, 0), c.next_run_at, a.reasoning_test_paused
 	FROM accounts a LEFT JOIN account_reasoning_test_configs c ON c.account_id = a.id
@@ -30,7 +30,7 @@ const scheduledReasoningConfigQuery = `
 
 func readScheduledReasoningConfig(row *sql.Row) (*service.ScheduledReasoningTestConfig, error) {
 	out := &service.ScheduledReasoningTestConfig{}
-	err := row.Scan(&out.AccountID, &out.Enabled, &out.ModelID, &out.ReasoningEffort, &out.Locale, &out.IntervalMinutes, &out.NextRunAt, &out.Paused)
+	err := row.Scan(&out.AccountID, &out.Enabled, &out.ManageScheduling, &out.ModelID, &out.ReasoningEffort, &out.Locale, &out.IntervalMinutes, &out.NextRunAt, &out.Paused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, service.ErrAccountNotFound
 	}
@@ -41,7 +41,7 @@ func (r *scheduledReasoningTestRepository) Get(ctx context.Context, id int64) (*
 	return readScheduledReasoningConfig(r.db.QueryRowContext(ctx, scheduledReasoningConfigQuery, id))
 }
 
-func (r *scheduledReasoningTestRepository) Save(ctx context.Context, config *service.ScheduledReasoningTestConfig) (*service.ScheduledReasoningTestConfig, error) {
+func (r *scheduledReasoningTestRepository) Save(ctx context.Context, config *service.ScheduledReasoningTestConfig, manageScheduling *bool) (*service.ScheduledReasoningTestConfig, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -52,19 +52,26 @@ func (r *scheduledReasoningTestRepository) Save(ctx context.Context, config *ser
 	if config.Enabled {
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO account_reasoning_test_configs AS c
-				(account_id, enabled, model_id, reasoning_effort, locale, interval_minutes, next_run_at)
-			SELECT id, true, $2, $3, $4, $5, clock_timestamp() + make_interval(mins => $5)
+				(account_id, enabled, model_id, reasoning_effort, locale, interval_minutes, next_run_at, manage_scheduling)
+			SELECT id, true, $2, $3, $4, $5, clock_timestamp() + make_interval(mins => $5), COALESCE($6, false)
 			FROM accounts WHERE id = $1 AND deleted_at IS NULL
 			ON CONFLICT (account_id) DO UPDATE SET
 				enabled = true, model_id = EXCLUDED.model_id, reasoning_effort = EXCLUDED.reasoning_effort,
 				locale = EXCLUDED.locale, interval_minutes = EXCLUDED.interval_minutes,
-				next_run_at = EXCLUDED.next_run_at, revision = c.revision + 1
+				manage_scheduling = COALESCE($6, c.manage_scheduling),
+				next_run_at = CASE
+					WHEN NOT c.enabled OR (c.model_id, c.reasoning_effort, c.locale, c.interval_minutes)
+						IS DISTINCT FROM (EXCLUDED.model_id, EXCLUDED.reasoning_effort, EXCLUDED.locale, EXCLUDED.interval_minutes)
+					THEN EXCLUDED.next_run_at ELSE c.next_run_at END,
+				revision = c.revision + 1
 			WHERE NOT c.enabled OR (c.model_id, c.reasoning_effort, c.locale, c.interval_minutes)
-				IS DISTINCT FROM (EXCLUDED.model_id, EXCLUDED.reasoning_effort, EXCLUDED.locale, EXCLUDED.interval_minutes)`,
-			id, config.ModelID, config.ReasoningEffort, config.Locale, config.IntervalMinutes)
+				IS DISTINCT FROM (EXCLUDED.model_id, EXCLUDED.reasoning_effort, EXCLUDED.locale, EXCLUDED.interval_minutes)
+				OR c.manage_scheduling IS DISTINCT FROM COALESCE($6, c.manage_scheduling)`,
+			id, config.ModelID, config.ReasoningEffort, config.Locale, config.IntervalMinutes, manageScheduling)
 	} else {
 		_, err = tx.ExecContext(ctx, `UPDATE account_reasoning_test_configs
-			SET enabled = false, next_run_at = NULL, revision = revision + 1 WHERE account_id = $1 AND enabled`, id)
+			SET enabled = false, next_run_at = NULL, manage_scheduling = COALESCE($2, manage_scheduling), revision = revision + 1
+			WHERE account_id = $1 AND (enabled OR manage_scheduling IS DISTINCT FROM COALESCE($2, manage_scheduling))`, id, manageScheduling)
 		if err == nil {
 			changed, err = setReasoningTestPaused(ctx, tx, id, false)
 		}
@@ -164,10 +171,10 @@ func (r *scheduledReasoningTestRepository) Finish(ctx context.Context, run *serv
 	}
 	defer func() { _ = tx.Rollback() }()
 	var revision int64
-	var enabled bool
+	var enabled, manageScheduling bool
 	err = tx.QueryRowContext(ctx, `
-		SELECT c.revision, c.enabled FROM account_reasoning_test_configs c JOIN accounts a ON a.id = c.account_id
-		WHERE c.account_id = $1 AND a.deleted_at IS NULL FOR UPDATE OF c`, run.AccountID).Scan(&revision, &enabled)
+		SELECT c.revision, c.enabled, c.manage_scheduling FROM account_reasoning_test_configs c JOIN accounts a ON a.id = c.account_id
+		WHERE c.account_id = $1 AND a.deleted_at IS NULL FOR UPDATE OF c`, run.AccountID).Scan(&revision, &enabled, &manageScheduling)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -179,7 +186,7 @@ func (r *scheduledReasoningTestRepository) Finish(ctx context.Context, run *serv
 		status, reason = service.ReasoningTestInconclusive, "config_changed"
 	}
 	mailStatus := ""
-	if status == service.ReasoningTestFailed {
+	if manageScheduling && status == service.ReasoningTestFailed {
 		mailStatus = "pending"
 	}
 	result, err := tx.ExecContext(ctx, `
@@ -190,7 +197,7 @@ func (r *scheduledReasoningTestRepository) Finish(ctx context.Context, run *serv
 		return false, err
 	}
 	var changed bool
-	if status == service.ReasoningTestPassed || status == service.ReasoningTestFailed {
+	if manageScheduling && (status == service.ReasoningTestPassed || status == service.ReasoningTestFailed) {
 		changed, err = setReasoningTestPaused(ctx, tx, run.AccountID, status == service.ReasoningTestFailed)
 		if err != nil {
 			return false, err
@@ -245,7 +252,8 @@ func (r *scheduledReasoningTestRepository) IsCurrent(ctx context.Context, run *s
 		SELECT 1 FROM account_reasoning_test_configs c JOIN accounts a ON a.id = c.account_id
 		JOIN account_reasoning_test_runs r ON r.account_id = c.account_id
 		WHERE c.account_id = $1 AND c.enabled AND c.revision = $2 AND a.deleted_at IS NULL
-		  AND r.id = $3 AND ((r.status = 'running' AND r.deadline_at > now()) OR r.email_status = 'pending')
+		  AND r.id = $3 AND ((r.status = 'running' AND r.deadline_at > now())
+		    OR (c.manage_scheduling AND r.email_status = 'pending'))
 	)`, run.AccountID, run.Revision, run.ID).Scan(&allowed)
 	return allowed, err
 }

@@ -175,6 +175,21 @@
             <span v-if="scheduleConfig?.paused" class="badge badge-warning">{{ label('pausedBySchedule') }}</span>
           </div>
           <p class="w-full text-xs text-gray-500 dark:text-dark-400">{{ label('scheduleRule') }}</p>
+          <div class="flex w-full items-start justify-between gap-4 border-t border-gray-200 pt-3 dark:border-dark-700">
+            <div class="space-y-1">
+              <p id="scheduled-reasoning-manage-label" class="text-sm font-medium">{{ label('manageScheduling') }}</p>
+              <p id="scheduled-reasoning-manage-help" class="text-xs text-gray-500 dark:text-dark-400">{{ label('manageSchedulingHint') }}</p>
+              <p v-if="scheduleConfig?.paused && !scheduleManageScheduling" class="text-xs text-gray-500 dark:text-dark-400">
+                {{ label('schedulePauseRetained') }}
+              </p>
+            </div>
+            <Toggle
+              v-model="scheduleManageScheduling"
+              :disabled="!scheduleEnabled || !scheduleConfig || savingSchedule"
+              aria-labelledby="scheduled-reasoning-manage-label"
+              aria-describedby="scheduled-reasoning-manage-help"
+            />
+          </div>
         </div>
         <p v-if="scheduleError" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ scheduleError }}</p>
         <p v-else-if="scheduleSaved" role="status" class="text-sm text-emerald-700 dark:text-emerald-400">{{ label('scheduleSaved') }}</p>
@@ -246,6 +261,7 @@ import { getScheduledReasoningConfig, getScheduledReasoningHistory, putScheduled
 import type { ScheduledReasoningConfig, ScheduledReasoningResult } from '@/api/admin/scheduledReasoningTests'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
+import Toggle from '@/components/common/Toggle.vue'
 import { Icon } from '@/components/icons'
 import { useClipboard } from '@/composables/useClipboard'
 import { getModelsByPlatform } from '@/composables/useModelWhitelist'
@@ -289,6 +305,7 @@ const scheduledModel = ref<string | null>(null)
 const scheduledEffort = ref('default')
 const scheduleConfig = ref<ScheduledReasoningConfig | null>(null)
 const scheduleEnabled = ref(false)
+const scheduleManageScheduling = ref(false)
 const scheduleInterval = ref<number | ''>('')
 const savingSchedule = ref(false)
 const loadingSchedule = ref(false)
@@ -431,6 +448,7 @@ function applySchedule(config: ScheduledReasoningConfig, initializeForm: boolean
     scheduledEffort.value = config.reasoning_effort
     scheduleInterval.value = config.interval_minutes || ''
     scheduleEnabled.value = config.enabled
+    scheduleManageScheduling.value = config.manage_scheduling
   }
   if (props.account) emit('schedule-updated', props.account.id, config.paused)
 }
@@ -467,6 +485,7 @@ async function saveSchedule() {
   try {
     const config = await putScheduledReasoningConfig(id, scheduleEnabled.value ? {
       enabled: true,
+      manage_scheduling: scheduleManageScheduling.value,
       model_id: scheduledModel.value?.trim() ?? '',
       reasoning_effort: scheduledEffort.value,
       interval_minutes: Number(scheduleInterval.value),
@@ -590,6 +609,7 @@ watch(() => props.account?.id, (id) => {
   scheduledEffort.value = 'default'
   scheduleConfig.value = null
   scheduleEnabled.value = false
+  scheduleManageScheduling.value = false
   scheduleInterval.value = ''
   loadingSchedule.value = false
   savingSchedule.value = false

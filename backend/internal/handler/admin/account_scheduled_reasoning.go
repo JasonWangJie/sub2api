@@ -42,11 +42,12 @@ func (h *AccountHandler) SaveScheduledReasoningTest(c *gin.Context) {
 		return
 	}
 	var request struct {
-		Enabled         *bool  `json:"enabled" binding:"required"`
-		ModelID         string `json:"model_id"`
-		ReasoningEffort string `json:"reasoning_effort"`
-		Locale          string `json:"locale"`
-		IntervalMinutes int    `json:"interval_minutes"`
+		Enabled          *bool  `json:"enabled" binding:"required"`
+		ManageScheduling *bool  `json:"manage_scheduling"`
+		ModelID          string `json:"model_id"`
+		ReasoningEffort  string `json:"reasoning_effort"`
+		Locale           string `json:"locale"`
+		IntervalMinutes  int    `json:"interval_minutes"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		response.BadRequest(c, "Invalid scheduled reasoning test configuration")
@@ -55,7 +56,7 @@ func (h *AccountHandler) SaveScheduledReasoningTest(c *gin.Context) {
 	config, err := h.scheduledReasoningTests.Save(c.Request.Context(), id, service.ScheduledReasoningTestConfig{
 		Enabled: *request.Enabled, ModelID: request.ModelID, ReasoningEffort: request.ReasoningEffort,
 		Locale: request.Locale, IntervalMinutes: request.IntervalMinutes,
-	})
+	}, request.ManageScheduling)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

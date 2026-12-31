@@ -24,14 +24,15 @@ const (
 )
 
 type ScheduledReasoningTestConfig struct {
-	AccountID       int64      `json:"account_id"`
-	Enabled         bool       `json:"enabled"`
-	ModelID         string     `json:"model_id"`
-	ReasoningEffort string     `json:"reasoning_effort"`
-	Locale          string     `json:"locale"`
-	IntervalMinutes int        `json:"interval_minutes"`
-	NextRunAt       *time.Time `json:"next_run_at"`
-	Paused          bool       `json:"paused"`
+	AccountID        int64      `json:"account_id"`
+	Enabled          bool       `json:"enabled"`
+	ManageScheduling bool       `json:"manage_scheduling"`
+	ModelID          string     `json:"model_id"`
+	ReasoningEffort  string     `json:"reasoning_effort"`
+	Locale           string     `json:"locale"`
+	IntervalMinutes  int        `json:"interval_minutes"`
+	NextRunAt        *time.Time `json:"next_run_at"`
+	Paused           bool       `json:"paused"`
 }
 
 type ScheduledReasoningTestRun struct {
@@ -54,7 +55,7 @@ type ScheduledReasoningTestRun struct {
 
 type ScheduledReasoningTestRepository interface {
 	Get(context.Context, int64) (*ScheduledReasoningTestConfig, error)
-	Save(context.Context, *ScheduledReasoningTestConfig) (*ScheduledReasoningTestConfig, error)
+	Save(context.Context, *ScheduledReasoningTestConfig, *bool) (*ScheduledReasoningTestConfig, error)
 	History(context.Context, int64, pagination.PaginationParams) ([]ScheduledReasoningTestRun, int64, error)
 	ExpireRuns(context.Context) error
 	Claim(context.Context, time.Duration) (*ScheduledReasoningTestRun, error)
@@ -79,7 +80,7 @@ func (s *ScheduledReasoningTestService) Get(ctx context.Context, id int64) (*Sch
 	return s.repo.Get(ctx, id)
 }
 
-func (s *ScheduledReasoningTestService) Save(ctx context.Context, id int64, input ScheduledReasoningTestConfig) (*ScheduledReasoningTestConfig, error) {
+func (s *ScheduledReasoningTestService) Save(ctx context.Context, id int64, input ScheduledReasoningTestConfig, manageScheduling *bool) (*ScheduledReasoningTestConfig, error) {
 	input.AccountID = id
 	if input.Enabled {
 		account, err := s.accounts.GetByID(ctx, id)
@@ -105,7 +106,7 @@ func (s *ScheduledReasoningTestService) Save(ctx context.Context, id int64, inpu
 			input.ReasoningEffort = effort
 		}
 	}
-	return s.repo.Save(ctx, &input)
+	return s.repo.Save(ctx, &input, manageScheduling)
 }
 
 func (s *ScheduledReasoningTestService) History(ctx context.Context, id int64, params pagination.PaginationParams) ([]ScheduledReasoningTestRun, int64, error) {
