@@ -117,10 +117,16 @@ func (r *scheduledReasoningTestRepository) Save(ctx context.Context, config *ser
 
 func (r *scheduledReasoningTestRepository) History(ctx context.Context, id int64, params pagination.PaginationParams) (service.ScheduledReasoningTestHistory, error) {
 	var history service.ScheduledReasoningTestHistory
-	if _, err := r.Get(ctx, id); err != nil {
+	// A worker can finish a run between the count and page queries.
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
 		return history, err
 	}
-	err := r.db.QueryRowContext(ctx, `
+	defer func() { _ = tx.Rollback() }()
+	if _, err := readScheduledReasoningConfig(tx.QueryRowContext(ctx, scheduledReasoningConfigQuery, id)); err != nil {
+		return history, err
+	}
+	err = tx.QueryRowContext(ctx, `
 		SELECT (SELECT count(*) FROM account_reasoning_test_runs WHERE account_id = $1),
 		       count(*), count(*) FILTER (WHERE status = 'passed'),
 		       count(*) FILTER (WHERE status = 'failed'), count(*) FILTER (WHERE status = 'inconclusive')
@@ -132,7 +138,7 @@ func (r *scheduledReasoningTestRepository) History(ctx context.Context, id int64
 	if err != nil {
 		return history, err
 	}
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 		SELECT id, scheduled_at, started_at, finished_at, model_id, upstream_model, reasoning_effort,
 		       status, reason, email_status, email_sent, email_failed
 		FROM account_reasoning_test_runs WHERE account_id = $1
@@ -150,7 +156,10 @@ func (r *scheduledReasoningTestRepository) History(ctx context.Context, id int64
 		}
 		history.Items = append(history.Items, run)
 	}
-	return history, rows.Err()
+	if err := rows.Err(); err != nil {
+		return history, err
+	}
+	return history, tx.Commit()
 }
 
 func (r *scheduledReasoningTestRepository) ExpireRuns(ctx context.Context) error {

@@ -285,6 +285,57 @@ func TestScheduledReasoningPostgresUpgradeAndLifecycle(t *testing.T) {
 		require.Equal(t, want, lastPage.Recent)
 	})
 
+	t.Run("recent counts agree with the page during concurrent updates", func(t *testing.T) {
+		accountID := createAccount("concurrent history fixture")
+		_, err := repo.Save(ctx, &service.ScheduledReasoningTestConfig{
+			AccountID: accountID, Enabled: true, ModelID: "alias", ReasoningEffort: "high", Locale: "zh", IntervalMinutes: 60,
+		}, nil)
+		require.NoError(t, err)
+		var runID int64
+		require.NoError(t, db.QueryRowContext(ctx, `
+			INSERT INTO account_reasoning_test_runs
+				(account_id, revision, scheduled_at, started_at, deadline_at, model_id, reasoning_effort)
+			VALUES ($1, 1, now(), now(), now() + interval '1 hour', 'alias', 'high') RETURNING id`, accountID).Scan(&runID))
+
+		stop := make(chan struct{})
+		writerDone := make(chan error, 1)
+		go func() {
+			for failed := true; ; failed = !failed {
+				select {
+				case <-stop:
+					writerDone <- nil
+					return
+				default:
+				}
+				_, err := peerDB.ExecContext(ctx, `
+					UPDATE account_reasoning_test_runs
+					SET status = CASE WHEN $2 THEN 'failed' ELSE 'running' END,
+					    finished_at = CASE WHEN $2 THEN now() END
+					WHERE id = $1`, runID, failed)
+				if err != nil {
+					writerDone <- err
+					return
+				}
+			}
+		}()
+		defer func() {
+			close(stop)
+			require.NoError(t, <-writerDone)
+		}()
+
+		for range 150 {
+			history, err := repo.History(ctx, accountID, pagination.PaginationParams{Page: 1, PageSize: 1})
+			require.NoError(t, err)
+			require.Equal(t, int64(1), history.Total)
+			require.Len(t, history.Items, 1)
+			want := service.ScheduledReasoningTestStats{}
+			if history.Items[0].Status == service.ReasoningTestFailed {
+				want.Total, want.Failed = 1, 1
+			}
+			require.Equal(t, want, history.Recent, "page status: %s", history.Items[0].Status)
+		}
+	})
+
 	managedFailure := claim()
 	finish(managedFailure, service.ReasoningTestFailed, true)
 	require.True(t, getConfig().Paused)
