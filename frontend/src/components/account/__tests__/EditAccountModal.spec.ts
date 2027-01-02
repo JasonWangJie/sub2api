@@ -547,6 +547,34 @@ describe('EditAccountModal', () => {
     expect(account.group_ids).toEqual([1, 2])
   })
 
+  it('preserves a legacy cross-platform group on save and lets the admin remove it', async () => {
+    authIsSimpleMode.value = false
+    const account = buildAccount()
+    const legacyGroup = {
+      id: 17,
+      name: 'Legacy group',
+      platform: 'anthropic',
+      status: 'active',
+      subscription_type: 'standard',
+      rate_multiplier: 1
+    }
+    account.group_ids = [legacyGroup.id]
+    account.groups = [legacyGroup]
+    updateAccountMock.mockReset().mockResolvedValue(account)
+
+    const wrapper = mountModal(account, true)
+    const group = wrapper.get<HTMLInputElement>('input[value="17"]')
+    expect(group.element.checked).toBe(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.group_ids).toEqual([17])
+
+    await group.setValue(false)
+    expect(wrapper.find('input[value="17"]').exists()).toBe(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[1]?.[1]?.group_ids).toEqual([])
+    wrapper.unmount()
+  })
+
   it('reopening the same account rehydrates the OpenAI whitelist from props', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()

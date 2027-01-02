@@ -3595,6 +3595,7 @@
         :groups="selectableGroups"
         :platform="account?.platform"
         :mixed-scheduling="mixedScheduling"
+        keep-selected-groups
         data-tour="account-form-groups"
       />
 

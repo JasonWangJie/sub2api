@@ -72,7 +72,9 @@ interface Props {
   groups: (Group & { account_count?: number })[]
   label?: string
   platform?: GroupPlatform // Optional platform filter
+  platforms?: GroupPlatform[] // Optional multi-platform filter (keeps groups compatible with all)
   mixedScheduling?: boolean // For antigravity accounts: allow anthropic/gemini groups
+  keepSelectedGroups?: boolean
   searchable?: boolean | 'auto'
 }
 
@@ -90,21 +92,42 @@ const isSearchable = computed(() => {
   return props.searchable
 })
 
-// Filter groups by platform if specified
-const filteredGroups = computed(() => {
+const effectivePlatforms = computed<GroupPlatform[]>(() => {
+  if (props.platforms && props.platforms.length > 0) {
+    const normalized = Array.from(new Set(props.platforms.filter(Boolean)))
+    if (normalized.length > 0) return normalized
+  }
+  return props.platform ? [props.platform] : []
+})
+
+// Filter groups by mode and platform compatibility
+const compatibleGroups = computed(() => {
   let result = authStore.isSimpleMode
     ? props.groups.filter((g) => g.platform !== 'composite')
     : props.groups
-  if (props.platform) {
+  if (effectivePlatforms.value.length === 1) {
+    const targetPlatform = effectivePlatforms.value[0]
     // antigravity 账户启用混合调度后，可选择 anthropic/gemini 分组
-    if (props.platform === 'antigravity' && props.mixedScheduling) {
+    if (targetPlatform === 'antigravity' && props.mixedScheduling) {
       result = result.filter(
         (g) => g.platform === 'antigravity' || g.platform === 'anthropic' || g.platform === 'gemini' || g.platform === 'composite'
       )
     } else {
       // 默认：只能选择同 platform 的分组；composite 分组可接收任意具体平台账号
-      result = result.filter((g) => g.platform === props.platform || g.platform === 'composite')
+      result = result.filter((g) => g.platform === targetPlatform || g.platform === 'composite')
     }
+  } else if (effectivePlatforms.value.length > 1) {
+    result = result.filter((g) => g.platform === 'composite')
+  }
+  return result
+})
+
+const filteredGroups = computed(() => {
+  let result = compatibleGroups.value
+  if (props.keepSelectedGroups && !authStore.isSimpleMode) {
+    const visibleIDs = new Set(result.map((group) => group.id))
+    const selectedIDs = new Set(props.modelValue)
+    result = props.groups.filter((group) => visibleIDs.has(group.id) || selectedIDs.has(group.id))
   }
   if (isSearchable.value && searchText.value) {
     const q = searchText.value.toLowerCase()
@@ -116,11 +139,16 @@ const filteredGroups = computed(() => {
 })
 
 watch(
-  () => [authStore.isSimpleMode, props.groups, props.modelValue] as const,
+  () => [authStore.isSimpleMode, compatibleGroups.value, props.modelValue, props.keepSelectedGroups] as const,
   () => {
-    if (!authStore.isSimpleMode || props.groups.length === 0) return
-    const visibleIDs = new Set(props.groups.filter((group) => group.platform !== 'composite').map((group) => group.id))
-    const cleaned = props.modelValue.filter((id) => visibleIDs.has(id))
+    if (props.keepSelectedGroups && !authStore.isSimpleMode) return
+    const shouldPrune = authStore.isSimpleMode || effectivePlatforms.value.length > 0
+    if (!shouldPrune || props.groups.length === 0) return
+    const knownIDs = new Set(props.groups.map((group) => group.id))
+    const visibleIDs = new Set(compatibleGroups.value.map((group) => group.id))
+    const cleaned = props.modelValue.filter((id) => (
+      authStore.isSimpleMode ? visibleIDs.has(id) : !knownIDs.has(id) || visibleIDs.has(id)
+    ))
     if (cleaned.length !== props.modelValue.length) emit('update:modelValue', cleaned)
   },
   { immediate: true, deep: true }
