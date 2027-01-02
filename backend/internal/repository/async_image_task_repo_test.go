@@ -222,14 +222,24 @@ func TestAsyncImageTaskRepositoryRecoverableQueryEnforcesRetryCaps(t *testing.T)
 	defer func() { _ = db.Close() }()
 
 	before := time.Now().UTC()
-	mock.ExpectQuery(`(?s)FROM async_image_tasks.*storage_retry_count < \$3.*billing_retry_count < \$4.*LIMIT \$5`).
+	query := `(?s)FROM async_image_tasks.*storage_retry_count < \$3::bigint.*billing_retry_count < \$4::bigint.*LIMIT \$5`
+	mock.ExpectQuery(query).
 		WithArgs(sqlmock.AnyArg(), before, 5, 10, 20).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	maxRetries := int(^uint(0) >> 1)
+	mock.ExpectQuery(query).
+		WithArgs(sqlmock.AnyArg(), before, maxRetries, maxRetries, 20).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	repo := NewAsyncImageTaskRepository(db)
 	tasks, err := repo.ListRecoverableAsyncImageTasks(context.Background(), []string{
 		service.AsyncImageTaskStatusStorageFailed, service.AsyncImageTaskStatusBillingFailed,
 	}, before, 5, 10, 20)
+	require.NoError(t, err)
+	require.Empty(t, tasks)
+	tasks, err = repo.ListRecoverableAsyncImageTasks(context.Background(), []string{
+		service.AsyncImageTaskStatusStorageFailed, service.AsyncImageTaskStatusBillingFailed,
+	}, before, 0, 0, 20)
 	require.NoError(t, err)
 	require.Empty(t, tasks)
 	require.NoError(t, mock.ExpectationsWereMet())

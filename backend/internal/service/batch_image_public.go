@@ -220,7 +220,8 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 	if idempotencyKey != "" {
 		existing, err := s.Repo.GetBatchImageJobByIdempotencyKey(ctx, owner.UserID, owner.APIKeyID, idempotencyKey)
 		if err == nil {
-			if batchImageDerefString(existing.RequestHash) != requestHash {
+			storedHash := batchImageDerefString(existing.RequestHash)
+			if storedHash != requestHash && storedHash != legacyBatchImageSubmitRequestHash(req, normalized) {
 				return nil, ErrBatchImageIdempotencyConflict
 			}
 			if existing.Status == BatchImageJobStatusSubmitted && s.Queue != nil {
@@ -1297,6 +1298,25 @@ func PublicBatchImageStatus(status string) string {
 
 func HashBatchImageSubmitRequest(req BatchImageSubmitRequest) string {
 	req.Metadata = sanitizeBatchImageMetadata(req.Metadata)
+	return hashNormalizedBatchImageSubmitRequest(req)
+}
+
+// Existing jobs may have been hashed before model names and metadata were normalized this way.
+func legacyBatchImageSubmitRequestHash(original, normalized BatchImageSubmitRequest) string {
+	normalized.Model = strings.TrimSpace(original.Model)
+	truncateValue := func(value string, limit int) string {
+		if len(value) > limit {
+			return value[:limit]
+		}
+		return value
+	}
+	metadata := sanitizeBatchImageMetadataWith(original.Metadata, truncateValue)
+	// The old submit validator and hash function each sanitized metadata.
+	normalized.Metadata = sanitizeBatchImageMetadataWith(metadata, truncateValue)
+	return hashNormalizedBatchImageSubmitRequest(normalized)
+}
+
+func hashNormalizedBatchImageSubmitRequest(req BatchImageSubmitRequest) string {
 	b, _ := json.Marshal(req)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -1430,6 +1450,10 @@ func parseBatchImageListTime(raw string) *time.Time {
 }
 
 func sanitizeBatchImageMetadata(in map[string]string) map[string]string {
+	return sanitizeBatchImageMetadataWith(in, truncateUTF8)
+}
+
+func sanitizeBatchImageMetadataWith(in map[string]string, truncateValue func(string, int) string) map[string]string {
 	if len(in) == 0 {
 		return nil
 	}
@@ -1444,7 +1468,7 @@ func sanitizeBatchImageMetadata(in map[string]string) map[string]string {
 		if key == "" || len(key) > 64 {
 			continue
 		}
-		value := truncateUTF8(strings.TrimSpace(in[k]), 256)
+		value := truncateValue(strings.TrimSpace(in[k]), 256)
 		out[key] = value
 		if len(out) >= 20 {
 			break

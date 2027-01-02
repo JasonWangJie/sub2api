@@ -731,6 +731,11 @@ func lockAndMergeAccountProbeExtra(
 	); err != nil {
 		return nil, err
 	}
+	// Release the result set before reading the managed 429 snapshot on this transaction.
+	// The PostgreSQL row lock is held until the transaction ends.
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}

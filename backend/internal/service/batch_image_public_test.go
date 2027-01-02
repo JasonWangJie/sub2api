@@ -16,6 +16,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBatchImagePublicService_ReplaysLegacyRequestHashes(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, hash string
+		metadata          map[string]string
+	}{
+		{name: "prefix", model: "models/gemini-2.5-flash-image", hash: "b3b7f1c3605549c659f82b3d02399794fa2eb0a612e27954e6f16692ff6e26b7"},
+		{name: "utf8", model: "gemini-2.5-flash-image", hash: "168fbd4c63dfd9bed2001d807cc9d987234aec2cb4bc8581022e24e795401ef3", metadata: map[string]string{"note": strings.Repeat("x", 255) + "图"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			owner := testBatchImageOwner()
+			svc, repo, queue, provider, _ := newTestBatchImagePublicService(true)
+			repo.jobs["existing-batch"] = &BatchImageJob{
+				BatchID: "existing-batch", UserID: owner.UserID, APIKeyID: &owner.APIKeyID,
+				Model: tc.model, Status: BatchImageJobStatusCompleted,
+				IdempotencyKey: batchImageStringPtr("old-key"), RequestHash: &tc.hash,
+			}
+			req := BatchImageSubmitRequest{
+				Model: tc.model, TaskName: "legacy-" + tc.name, Provider: BatchImageProviderGeminiAPI,
+				ImageSize: "1K", ResponseMimeType: "image/png", Metadata: tc.metadata,
+				Items: []BatchImageSubmitItem{{CustomID: "img1", Prompt: "hero"}},
+			}
+
+			replayed, err := svc.Submit(ctx, owner, req, "old-key")
+			require.NoError(t, err)
+			require.Equal(t, "existing-batch", replayed.ID)
+			req.Items[0].Prompt = "diff"
+			_, err = svc.Submit(ctx, owner, req, "old-key")
+			require.ErrorIs(t, err, ErrBatchImageIdempotencyConflict)
+			require.Empty(t, provider.submits)
+			require.Empty(t, queue.enqueued)
+			require.Empty(t, svc.BillingRepo.(*fakeBatchImageBillingRepo).reserves)
+		})
+	}
+}
+
 func TestBatchImagePublicService_SelectAccountPriority(t *testing.T) {
 	for _, tt := range []struct {
 		name         string

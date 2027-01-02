@@ -46,6 +46,36 @@ func TestAccountUpdatePreservesConcurrentProbeSnapshot(t *testing.T) {
 	require.NotContains(t, disabled.Extra, service.UpstreamBillingProbeExtraKey)
 }
 
+func TestAccountEditPreservesManagedOpenAI429Snapshot(t *testing.T) {
+	ctx := context.Background()
+	tx := testEntTx(t)
+	repo := newAccountRepositoryWithSQL(tx.Client(), tx, nil)
+	account := mustCreateAccount(t, tx.Client(), &service.Account{
+		Name:        "openai-429-before-edit",
+		Platform:    service.PlatformOpenAI,
+		Type:        service.AccountTypeSetupToken,
+		Credentials: map[string]any{"access_token": "test-only"},
+		Extra: map[string]any{
+			service.OpenAI429ModeEnabledKey:    true,
+			service.OpenAI429ModeGenerationKey: "generation-test",
+		},
+	})
+	stale, err := repo.GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	_, err = tx.Client().ExecContext(ctx, `UPDATE accounts
+		SET extra = jsonb_set(extra, '{openai_429_mode_state}', '{"phase":"idle"}'::jsonb)
+		WHERE id = $1`, account.ID)
+	require.NoError(t, err)
+
+	stale.Name = "openai-429-after-edit"
+	require.NoError(t, repo.UpdateWithAccountBillingSettings(ctx, stale, service.AccountBillingSettingsUpdate{SetName: true}))
+	updated, err := repo.GetByID(ctx, stale.ID)
+	require.NoError(t, err)
+	require.Equal(t, "openai-429-after-edit", updated.Name)
+	require.Equal(t, "generation-test", updated.Extra[service.OpenAI429ModeGenerationKey])
+	require.Equal(t, map[string]any{"phase": "idle"}, updated.Extra[service.OpenAI429ModeStateKey])
+}
+
 func TestAdminAccountEditPreservesRateSynchronizedAfterLoad(t *testing.T) {
 	ctx := context.Background()
 	tx := testEntTx(t)
